@@ -1,10 +1,10 @@
-package com.somacyl.odin;
+package com.somacyl.vegapunk;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
 @SpringBootTest
-class OdinApplicationTests {
+class VegapunkApplicationTests {
 
 	@Test
 	void contextLoads() {

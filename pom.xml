@@ -9,9 +9,9 @@
 		<relativePath/> <!-- lookup parent from repository -->
 	</parent>
 	<groupId>com.somacyl</groupId>
-	<artifactId>odin</artifactId>
+	<artifactId>vegapunk</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
-	<name>odin</name>
+	<name>vegapunk</name>
 	<description>API project</description>
 	<url/>
 	<licenses>

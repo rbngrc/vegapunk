@@ -1,13 +1,13 @@
-package com.somacyl.odin;
+package com.somacyl.vegapunk;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication
-public class OdinApplication {
+public class VegapunkApplication {
 
 	public static void main(String[] args) {
-		SpringApplication.run(OdinApplication.class, args);
+		SpringApplication.run(VegapunkApplication.class, args);
 	}
 
 }
