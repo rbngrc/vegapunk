@@ -1,0 +1,4 @@
+package com.somacyl.vegapunk.application.parcela.dto;
+
+public class ProvinciaDTO {
+}
