@@ -1,0 +1,9 @@
+ALTER TABLE personal_asignado
+    ALTER COLUMN jornadas TYPE DOUBLE PRECISION,
+    ALTER COLUMN coste_jornada TYPE DOUBLE PRECISION;
+
+ALTER TABLE lotes
+    ALTER COLUMN superficie_hectareas TYPE DOUBLE PRECISION;
+
+ALTER TABLE parcelas
+    ALTER COLUMN area_metros_cuadrados TYPE DOUBLE PRECISION;

@@ -1,4 +1,4 @@
-package com.somacyl.vegapunk.application.dto;
+package com.somacyl.vegapunk.application.parcela.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;

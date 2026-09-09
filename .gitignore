@@ -31,3 +31,11 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Logs y archivos de trabajo local ###
+*.log
+server.log
+server-err.log
+effective-pom.xml
+estructura_vegapunk.txt
+.gitattributes
