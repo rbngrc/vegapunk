@@ -179,8 +179,12 @@ despliegue aislado.
 5. Validar los scripts SQL en staging antes de produccion.
 6. Aplicar `deploy/sql/04_egghead_monitor.sql` para que la monitorizacion pueda
    leer los historiales de Franky y Robin. **Requiere aprobacion explicita**:
-   crea el rol `egghead_monitor` y amplia permisos. Hasta entonces el dashboard
-   muestra `SIN_PERMISO`/`NO_DISPONIBLE` en esas dos aplicaciones.
+   crea el rol `egghead_monitor` y amplia permisos. El script esta preparado
+   (solo `SELECT` sobre las dos tablas de historial, password fuera del
+   repositorio) y el codigo ya acepta la fuente secundaria de solo lectura,
+   apagada por defecto (`egghead.monitor.db.enabled=false`); **no se ha
+   ejecutado**. Hasta su aplicacion y activacion, el dashboard muestra
+   `SIN_PERMISO`/`NO_DISPONIBLE` en esas dos aplicaciones.
 7. Ejecutar el bootstrap del primer `EGGHEAD_ADMIN` (y del primer
    `ROBIN_MASTER` para recuperar el acceso a Robin) sobre la base real.
    Tambien requiere aprobacion.

@@ -166,10 +166,19 @@ ecosistema. No se infiere la salud de un 401:
 - **Migraciones**: se lee el historial Flyway de Vegapunk y se comparan los
   ficheros del classpath para contar pendientes. Los historiales de Franky y
   Robin solo son legibles con el rol `egghead_monitor`
-  (`deploy/sql/04_egghead_monitor.sql`, **pendiente de aprobacion**); hasta
-  entonces se responde `SIN_PERMISO`/`NO_DISPONIBLE` en lugar de datos falsos.
+  (`deploy/sql/04_egghead_monitor.sql`, **preparado y NO ejecutado**, pendiente
+  de aprobacion explicita porque amplia permisos). El codigo ya soporta una
+  fuente de datos secundaria de solo lectura (`monitorDataSource`, pool Hikari
+  `readOnly`) que permanece **apagada por defecto**
+  (`egghead.monitor.db.enabled=false`); sin ella, o sin el rol creado, se
+  responde `SIN_PERMISO`/`NO_DISPONIBLE` en lugar de datos falsos. El rol solo
+  recibe `SELECT` sobre esas dos tablas de historial, nunca sobre datos de
+  negocio.
 
-URLs y sondas en `application.properties` bajo `egghead.monitor.*`.
+URLs y sondas en `application.properties` bajo `egghead.monitor.*`. Si la
+secundaria se activa, sus credenciales llegan por `EGGHEAD_MONITOR_DB_*` (o
+reutiliza las de `spring.datasource.*`) y su activacion exige haber aplicado
+antes el script 04.
 
 ## Limites deliberados
 

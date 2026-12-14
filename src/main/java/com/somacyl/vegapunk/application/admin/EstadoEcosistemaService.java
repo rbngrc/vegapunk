@@ -11,6 +11,8 @@ import com.somacyl.vegapunk.application.auth.Sesion;
 import com.somacyl.vegapunk.domain.model.usuario.Usuario;
 import com.somacyl.vegapunk.domain.port.out.UsuarioRepository;
 import jakarta.annotation.PostConstruct;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
@@ -54,6 +56,12 @@ import java.util.regex.Pattern;
  * </ul>
  *
  * <p>Solo la plataforma ({@code EGGHEAD_ADMIN}) puede consultar este estado.</p>
+ *
+ * <p>Los historiales de Franky y Robin se leen con una fuente de datos
+ * secundaria de solo lectura ({@code monitorDataSource}) si esta activada
+ * ({@code egghead.monitor.db.enabled=true}); requiere el rol
+ * {@code egghead_monitor} de {@code deploy/sql/04_egghead_monitor.sql}.
+ * Por defecto esta apagada y esos historiales se declaran sin permiso.</p>
  */
 @Service
 public class EstadoEcosistemaService {
@@ -65,6 +73,8 @@ public class EstadoEcosistemaService {
     private static final Pattern VERSION_MIGRACION = Pattern.compile("^V(.+?)__.*\\.sql$");
 
     private final DataSource dataSource;
+    /** Secundaria de solo lectura para historiales ajenos; {@code null} si esta apagada. */
+    private final DataSource monitorDataSource;
     private final UsuarioRepository usuarios;
 
     @Value("${egghead.monitor.url.vegapunk:http://localhost:8080}") private String urlVegapunk;
@@ -82,9 +92,13 @@ public class EstadoEcosistemaService {
     private RestTemplate sonda;
     private final Deque<Error> errores = new ConcurrentLinkedDeque<>();
 
-    public EstadoEcosistemaService(DataSource dataSource, UsuarioRepository usuarios) {
+    public EstadoEcosistemaService(DataSource dataSource, UsuarioRepository usuarios,
+                                   @Qualifier("monitorDataSource") ObjectProvider<DataSource> monitorDataSource) {
         this.dataSource = dataSource;
         this.usuarios = usuarios;
+        // Bean opcional: sin el rol egghead_monitor se usa la fuente principal
+        // y los historiales de Franky/Robin se clasifican sin permiso.
+        this.monitorDataSource = monitorDataSource == null ? null : monitorDataSource.getIfAvailable();
     }
 
     @PostConstruct
@@ -269,7 +283,11 @@ public class EstadoEcosistemaService {
         }
 
         String sql = "SELECT version, success FROM " + tablaValida + " ORDER BY installed_rank ASC";
-        try (Connection conexion = dataSource.getConnection();
+        // Vegapunk lee su historial con la fuente principal. Franky y Robin solo
+        // si la secundaria de monitorizacion esta activada (fase 5); si no, se
+        // intenta con la principal y el error se clasifica SIN_PERMISO.
+        DataSource origen = (propios || monitorDataSource == null) ? dataSource : monitorDataSource;
+        try (Connection conexion = origen.getConnection();
              Statement st = conexion.createStatement();
              ResultSet rs = st.executeQuery(sql)) {
 
