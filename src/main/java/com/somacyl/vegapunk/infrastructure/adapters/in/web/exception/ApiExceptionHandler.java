@@ -1,6 +1,7 @@
 package com.somacyl.vegapunk.infrastructure.adapters.in.web;
 
 import com.somacyl.vegapunk.application.auth.AutorizacionDenegadaException;
+import com.somacyl.vegapunk.application.seguridad.CredencialInvalidaException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -52,6 +53,15 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity<Object> handleForbidden(AutorizacionDenegadaException ex, WebRequest request) {
         Map<String, String> bodyOfResponse = Map.of("error", String.valueOf(ex.getMessage()));
         return new ResponseEntity<>(bodyOfResponse, HttpStatus.FORBIDDEN);
+    }
+
+    /** Credencial tecnica no valida: mensaje generico, sin revelar si el identificador existe. */
+    @ExceptionHandler(value = {CredencialInvalidaException.class})
+    protected ResponseEntity<Object> handleCredencialInvalida(CredencialInvalidaException ex, WebRequest request) {
+        Map<String, String> bodyOfResponse = Map.of("error", "Credencial tecnica no valida");
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(bodyOfResponse);
     }
 
     /**
