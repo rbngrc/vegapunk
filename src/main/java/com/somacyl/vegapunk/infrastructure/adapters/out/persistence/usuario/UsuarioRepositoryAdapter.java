@@ -1,12 +1,17 @@
 package com.somacyl.vegapunk.infrastructure.adapters.out.persistence.usuario;
 
 import com.somacyl.vegapunk.domain.model.usuario.App;
+import com.somacyl.vegapunk.domain.model.usuario.Rol;
 import com.somacyl.vegapunk.domain.model.usuario.Usuario;
 import com.somacyl.vegapunk.domain.port.out.UsuarioRepository;
+import com.somacyl.vegapunk.infrastructure.adapters.out.persistence.jpa.usuario.UsuarioDbo;
 import com.somacyl.vegapunk.infrastructure.adapters.out.persistence.jpa.usuario.UsuarioJpaRepository;
 import com.somacyl.vegapunk.infrastructure.adapters.out.persistence.jpa.usuario.UsuarioMapper;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -44,6 +49,26 @@ public class UsuarioRepositoryAdapter implements UsuarioRepository {
     @Override
     public List<Usuario> listarTodos() {
         return jpaRepository.findAll().stream().map(mapper::toDomain).collect(Collectors.toList());
+    }
+
+    @Override
+    public List<Usuario> listarFiltrados(App app, Rol rol, Boolean activo, String busqueda) {
+        Specification<UsuarioDbo> spec = (root, query, cb) -> {
+            List<Predicate> predicados = new ArrayList<>();
+            if (app != null) predicados.add(cb.equal(root.get("app"), app));
+            if (rol != null) predicados.add(cb.equal(root.get("rol"), rol));
+            if (activo != null) predicados.add(cb.equal(root.get("activo"), activo));
+            if (busqueda != null && !busqueda.isBlank()) {
+                String patron = "%" + busqueda.trim().toLowerCase() + "%";
+                predicados.add(cb.or(
+                        cb.like(cb.lower(root.get("username")), patron),
+                        cb.like(cb.lower(root.get("email")), patron),
+                        cb.like(cb.lower(root.get("nombre")), patron),
+                        cb.like(cb.lower(root.get("apellidos")), patron)));
+            }
+            return cb.and(predicados.toArray(new Predicate[0]));
+        };
+        return jpaRepository.findAll(spec).stream().map(mapper::toDomain).collect(Collectors.toList());
     }
 
     @Override

@@ -3,6 +3,7 @@ package com.somacyl.vegapunk.application.auth;
 import com.somacyl.vegapunk.application.usuario.dto.LoginRequest;
 import com.somacyl.vegapunk.application.usuario.dto.LoginResponse;
 import com.somacyl.vegapunk.domain.model.usuario.App;
+import com.somacyl.vegapunk.domain.model.usuario.Rol;
 import com.somacyl.vegapunk.domain.model.usuario.Usuario;
 import com.somacyl.vegapunk.domain.port.out.UsuarioRepository;
 import com.somacyl.vegapunk.infrastructure.adapters.out.persistence.jpa.auth.AuthTokenDbo;
@@ -10,11 +11,7 @@ import com.somacyl.vegapunk.infrastructure.adapters.out.persistence.jpa.auth.Aut
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
-import java.util.Base64;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -32,15 +29,29 @@ public class AuthService {
     }
 
     public Optional<LoginResponse> login(LoginRequest request) {
-        App app = parseApp(request.getApp());
-        return usuarioRepository.buscarPorUsernameYApp(request.getUsername(), app)
+        return parseApp(request.getApp())
+                .flatMap(app -> usuarioRepository.buscarPorUsernameYApp(request.getUsername(), app))
                 .filter(Usuario::isActivo)
-                .filter(u -> matches(request.getPassword(), u.getPasswordHash()))
+                .filter(u -> PasswordHasher.coincide(request.getPassword(), u.getPasswordHash()))
+                .filter(u -> puedeIniciarEn(u.getApp(), u.getRol()))
                 .map(u -> {
-                    String token = crearToken(u, app);
-                    return new LoginResponse(u.getUsername(), u.getRol().name(), app.name(),
-                            (u.getNombre() + " " + (u.getApellidos() == null ? "" : u.getApellidos())).trim(), token, u.getAlcanceJson());
+                    String token = crearToken(u, u.getApp());
+                    return new LoginResponse(u.getUsername(), u.getRol().name(), u.getApp().name(),
+                            (u.getNombre() + " " + (u.getApellidos() == null ? "" : u.getApellidos())).trim(),
+                            token, u.getAlcanceJson());
                 });
+    }
+
+    /**
+     * La consola de administracion solo admite administradores de plataforma.
+     * Un usuario de EGGHEAD con otro rol no inicia sesion: se responde 401 para
+     * no revelar que la cuenta existe.
+     */
+    private boolean puedeIniciarEn(App app, Rol rol) {
+        if (app != App.EGGHEAD) {
+            return true;
+        }
+        return rol.esPlataforma();
     }
 
     @Transactional(readOnly = true)
@@ -75,23 +86,18 @@ public class AuthService {
         return token;
     }
 
-    private App parseApp(String app) {
-        if (app == null || app.isBlank()) return App.FRANKY;
-        try { return App.valueOf(app.trim().toUpperCase()); }
-        catch (Exception e) { return App.FRANKY; }
-    }
-
-    private boolean matches(String raw, String hash) {
-        return hashPassword(raw).equals(hash);
-    }
-
-    private String hashPassword(String password) {
+    /**
+     * {@code null} o vacio conserva el comportamiento historico (FRANKY) por
+     * compatibilidad con clientes antiguos. Una cadena que no sea un valor del
+     * enum ya <strong>no</strong> se convierte silenciosamente en FRANKY:
+     * devuelve vacio y el login responde 401.
+     */
+    private Optional<App> parseApp(String app) {
+        if (app == null || app.isBlank()) return Optional.of(App.FRANKY);
         try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] encoded = digest.digest(password.getBytes(StandardCharsets.UTF_8));
-            return Base64.getEncoder().encodeToString(encoded);
-        } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException(e);
+            return Optional.of(App.valueOf(app.trim().toUpperCase()));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
         }
     }
 }

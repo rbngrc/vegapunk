@@ -1,5 +1,7 @@
 package com.somacyl.vegapunk.application.usuario.dto;
 
+import com.somacyl.vegapunk.domain.model.usuario.Usuario;
+
 import java.time.LocalDateTime;
 
 public class UsuarioResponse {
@@ -35,4 +37,24 @@ public class UsuarioResponse {
     public void setAlcanceJson(String alcanceJson) { this.alcanceJson = alcanceJson; }
     public LocalDateTime getFechaCreacion() { return fechaCreacion; }
     public void setFechaCreacion(LocalDateTime fechaCreacion) { this.fechaCreacion = fechaCreacion; }
+
+    /**
+     * Proyeccion de un usuario. Nunca incluye {@code passwordHash}: la
+     * contrasena no sale de la API por ningun camino.
+     */
+    public static UsuarioResponse desde(Usuario usuario) {
+        if (usuario == null) return null;
+        UsuarioResponse r = new UsuarioResponse();
+        r.setId(usuario.getId());
+        r.setUsername(usuario.getUsername());
+        r.setEmail(usuario.getEmail());
+        r.setNombre(usuario.getNombre());
+        r.setApellidos(usuario.getApellidos());
+        r.setRol(usuario.getRol() != null ? usuario.getRol().name() : null);
+        r.setApp(usuario.getApp() != null ? usuario.getApp().name() : null);
+        r.setActivo(usuario.isActivo());
+        r.setAlcanceJson(usuario.getAlcanceJson());
+        r.setFechaCreacion(usuario.getFechaCreacion());
+        return r;
+    }
 }

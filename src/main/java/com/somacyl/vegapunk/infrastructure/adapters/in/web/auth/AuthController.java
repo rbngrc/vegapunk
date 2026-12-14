@@ -10,9 +10,13 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
 
+/**
+ * Endpoints de autenticacion. Son publicos (no exigen sesion): el login
+ * emite el token y {@code /me} y {@code /logout} validan o revocan el que se
+ * envia. El CORS se configura de forma centralizada en {@code WebConfig}.
+ */
 @RestController
 @RequestMapping("/api/v1/auth")
-@CrossOrigin(origins = {"http://localhost:5173", "http://localhost:3000", "http://localhost:8080"})
 public class AuthController {
     private final AuthService authService;
 

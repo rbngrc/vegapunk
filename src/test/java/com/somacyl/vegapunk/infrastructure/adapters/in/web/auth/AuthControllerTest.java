@@ -60,6 +60,14 @@ class AuthControllerTest {
                 "ana", "ana@robin.test", hash("secreta"), "Ana", "Garcia", Rol.ROBIN_EMPRESA, App.ROBIN));
         usuarios.guardar(Usuario.crearNuevo(
                 "solo-franky", "solo-franky@franky.test", hash("secreta"), "Solo", "Franky", Rol.EMPRESA, App.FRANKY));
+        usuarios.guardar(Usuario.crearNuevo(
+                "solo-robin", "solo-robin@robin.test", hash("secreta"), "Solo", "Robin", Rol.ROBIN_EMPRESA, App.ROBIN));
+        usuarios.guardar(Usuario.crearNuevo(
+                "plat", "plat@egghead.test", hash("secreta"), "Plata", "", Rol.EGGHEAD_ADMIN, App.EGGHEAD));
+        // Cuenta de EGGHEAD con un rol que no es de plataforma: no debe poder
+        // entrar en la consola aunque exista en la base de datos.
+        usuarios.guardar(Usuario.crearNuevo(
+                "invitado", "invitado@egghead.test", hash("secreta"), "Invitado", "", Rol.EMPRESA, App.EGGHEAD));
     }
 
     @Test
@@ -156,6 +164,75 @@ class AuthControllerTest {
         mvc.perform(get("/api/v1/auth/me").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"));
+    }
+
+    // ------------------------------------------------------------------
+    // Egghead (plataforma) y regresion de Robin
+    // ------------------------------------------------------------------
+
+    @Test
+    void loginEnEggheadDevuelveElRolDePlataforma() throws Exception {
+        String token = login("plat", "secreta", "EGGHEAD");
+
+        mvc.perform(get("/api/v1/auth/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value("plat"))
+                .andExpect(jsonPath("$.app").value("EGGHEAD"))
+                .andExpect(jsonPath("$.rol").value("EGGHEAD_ADMIN"));
+    }
+
+    @Test
+    void unaCuentaDeEggheadSinRolDePlataformaNoPuedeEntrar() throws Exception {
+        mvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody("invitado", "secreta", "EGGHEAD")))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void unaAplicacionDesconocidaNoSeInterpretaComoFranky() throws Exception {
+        // Antes: "PEPE" se convertia silenciosamente en FRANKY y podia entrar
+        // un usuario de Franky con una app inventada.
+        mvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody("solo-franky", "secreta", "PEPE")))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void elUsuarioDeRobinNoPuedeIniciarEnFranky() throws Exception {
+        mvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody("solo-robin", "secreta", "FRANKY")))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void elTokenDeRobinSePuedeCerrarSesion() throws Exception {
+        String token = login("solo-robin", "secreta", "ROBIN");
+
+        mvc.perform(post("/api/v1/auth/logout").header("Authorization", "Bearer " + token))
+                .andExpect(status().isNoContent());
+
+        mvc.perform(get("/api/v1/auth/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void meSinCabeceraDeAutorizacionResponde401() throws Exception {
+        mvc.perform(get("/api/v1/auth/me")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void unUsuarioDesactivadoNoPuedeIniciarSesion() throws Exception {
+        Usuario robin = usuarios.buscarPorUsernameYApp("solo-robin", App.ROBIN).orElseThrow();
+        robin.desactivar();
+        usuarios.guardar(robin);
+
+        mvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody("solo-robin", "secreta", "ROBIN")))
+                .andExpect(status().isUnauthorized());
     }
 
     private String login(String username, String password, String app) throws Exception {

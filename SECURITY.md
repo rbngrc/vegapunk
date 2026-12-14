@@ -3,10 +3,13 @@
 Auditoria: 2026-12-02. Alcance: identidad, autorizacion, tokens, base de datos y
 despliegue. No se han modificado contratos REST ni datos.
 
+Actualizacion: 2026-12-14, entrega Egghead (fases 0-2). Se cerro el hallazgo 1,
+se anadio el rol de plataforma `EGGHEAD_ADMIN` y la politica de autorizacion
+rol + app. Ver "Corregido el 2026-12-14".
+
 ## Verificacion realizada
 
-- `mvn test`: **11 tests OK** (incluye tests nuevos de vinculacion token-app,
-  `Cache-Control` y herencia de propiedades Flyway del perfil `postgres`).
+- `mvn test`: **94 tests OK** (2026-12-14) / 11 tests OK (2026-12-02).
 - Revision estatica de controladores, servicios, migraciones, scripts SQL,
   Dockerfiles y compose.
 - **No verificado en ejecucion**: PostgreSQL, Docker, Flyway real, roles/GRANT y
@@ -15,22 +18,32 @@ despliegue. No se han modificado contratos REST ni datos.
 
 ## Hallazgos criticos
 
-### 1. `/api/v1/usuarios` sin autenticacion
+### 1. `/api/v1/usuarios` sin autenticacion — RESUELTO (2026-12-14)
 
-`UsuarioController` expone listar, crear, actualizar y borrar usuarios sin
-comprobar token. Un cliente anonimo puede crear un usuario con rol
+`UsuarioController` exponia listar, crear, actualizar y borrar usuarios sin
+comprobar token: un cliente anonimo podia crear un usuario con rol
 `ROBIN_MASTER` o `ADMIN_GENERAL`.
 
-No se ha impuesto una politica de roles porque no esta definida. Propuesta para
-decidir antes de implementar:
+Resolucion: todos los endpoints administrativos exigen sesion
+(`AuthTokenFilter` + `SesionInterceptor`, 401 sin token) y la autorizacion
+comprueba rol **y** app dentro del servicio (403 si no alcanza el recurso):
 
-- Exigir `Authorization: Bearer` valido contra `/api/v1/auth/me`.
-- Permitir gestion solo a `ROBIN_MASTER` para usuarios `app=ROBIN` y a
-  `ADMIN_GENERAL` para usuarios `app=FRANKY`.
-- Impedir que un administrador de una app gestione usuarios de la otra.
-- Si se necesita administracion cruzada, crear un rol de plataforma explicito;
-  no reutilizar `ADMIN_GENERAL` para Robin.
-- Anadir tests 401/403 y de no-crossover.
+- `EGGHEAD_ADMIN` de `app=EGGHEAD` es la plataforma: alcance completo del
+  ecosistema, unicamente sobre las operaciones administrativas expresamente
+  autorizadas (`/api/v1/usuarios`, `/api/v1/admin/**`, `/api/v1/roles`).
+- `ADMIN_GENERAL` de `app=FRANKY` gestiona solo usuarios `app=FRANKY`.
+- `ROBIN_MASTER` de `app=ROBIN` gestiona solo usuarios `app=ROBIN`.
+- Ningun rol por si solo habilita nada: se evalua siempre la combinacion
+  rol + app de la sesion.
+- `GET /api/v1/usuarios` conserva su contrato historico (lista plana); la
+  paginacion vive en el endpoint nuevo `GET /api/v1/admin/usuarios`.
+- El filtro de sesion falla cerrado: cualquier endpoint nuevo bajo
+  `/api/v1/usuarios`, `/roles`, `/admin` o `/auditoria` exige sesion aunque
+  se olvide la anotacion.
+
+Tests: `UsuarioControllerTest` (27), `UsuarioAdminControllerTest` (15),
+`RolControllerTest` (11) y `EstadoEcosistemaControllerTest` (10) cubren 401,
+403 y no-crossover.
 
 ### 2. Credenciales semilla
 
@@ -118,6 +131,33 @@ despliegue aislado.
 - `deploy/docker-compose.yml`: PostgreSQL solo en `127.0.0.1:5432`, no expuesto a
   Internet.
 
+## Corregido el 2026-12-14 (entrega Egghead, fases 0-2)
+
+- Hallazgo 1 cerrado: sesion obligatoria + autorizacion rol + app (ver arriba).
+- `UsuarioRequest`: validacion por grupos `Creacion`/`Actualizacion` con
+  `@Valid`; un password nulo o corto responde 400, no 500.
+- `Usuario`: prohibido autodesactivarse o autoborrarse; un administrador no
+  puede ni desactivarse ni borrarse a si mismo (guardas anti-bloqueo).
+- `PasswordHasher`: calculo y comparacion de hash en un unico componente
+  (antes duplicado en `AuthService` y `UsuarioApplicationService`) con la
+  politica de longitud compartida. El esquema sigue siendo SHA-256 sin sal
+  (hallazgo 3, pendiente de decision).
+- `ApiExceptionHandler`: manejo de 403 (`AutorizacionDenegadaException`) y de
+  `ConstraintViolationException` como 400. Los mensajes de error no se
+  propagan con `Map.of` sin comprobar nulos.
+- Bootstrap de la primera cuenta: `BootstrapAdminService` +
+  `BootstrapAdminRunner` (`--egghead.bootstrap=true`). Lee la contrasena de
+  `EGGHEAD_BOOTSTRAP_PASSWORD` o de la consola, nunca de argumentos ni del
+  repositorio; rechaza claves de longitud invalida, predecibles o iguales al
+  usuario; y **queda cerrado tras el primer uso** porque se niega a crear un
+  segundo administrador. Sin credenciales por defecto en ningun sitio.
+- `AuthTokenJpaRepository.revocarTodasDe`: anadido `@Modifying` con
+  `flushAutomatically`. Sin el, la limpieza de sesion descartaba cambios
+  pendientes de otras tablas (la contrasena recien cambiada no se guardaba).
+- `EstadoEcosistemaService`: las comprobaciones de salud son reales. Un 401
+  en la sonda de base de datos se clasifica `NO_VERIFICADA` / `DEGRADADO`,
+  nunca `UP`. El estado solo lo consulta la plataforma.
+
 ## Riesgos menores (no bloqueantes)
 
 - `LoginRequest` sin `app` se interpreta como `FRANKY` por compatibilidad. Los
@@ -125,23 +165,25 @@ despliegue aislado.
 - `AuthController` acepta el token sin el prefijo `Bearer` (es tolerante). No es
   un fallo explotable, pero conviene endurecerlo cuando todos los clientes usen
   el formato estandar.
-- `UsuarioRequest` no tiene validacion (`@Valid`/anotaciones): un `password` nulo
-  produce un 500 en lugar de un 400.
 - `auth_tokens.usuario_id` no tiene indice propio; la tabla es pequena, pero un
   indice ayudaria a la limpieza/consulta por usuario.
-- El calculo SHA-256 esta duplicado en `AuthService` y
-  `UsuarioApplicationService`; al migrar el hash, extraer un unico componente.
 - La comparacion de hashes usa `String.equals` (no constante en tiempo). El
   riesgo es bajo frente al SHA-256 sin sal, pero se corrige al migrar.
 
 ## Decisiones pendientes
 
-1. Politica de roles para `/api/v1/usuarios` (incluido si hay admin cruzado).
-2. Algoritmo de hash (BCrypt vs Argon2) y ventana de transicion.
-3. Umbrales de rate limit y bloqueo de cuenta.
-4. Hash de tokens en reposo y politica de invalidacion.
-5. Confirmar que el perfil `postgres` es obligatorio en todos los despliegues.
-6. Validar los scripts SQL en staging antes de produccion.
+1. Algoritmo de hash (BCrypt vs Argon2) y ventana de transicion.
+2. Umbrales de rate limit y bloqueo de cuenta.
+3. Hash de tokens en reposo y politica de invalidacion.
+4. Confirmar que el perfil `postgres` es obligatorio en todos los despliegues.
+5. Validar los scripts SQL en staging antes de produccion.
+6. Aplicar `deploy/sql/04_egghead_monitor.sql` para que la monitorizacion pueda
+   leer los historiales de Franky y Robin. **Requiere aprobacion explicita**:
+   crea el rol `egghead_monitor` y amplia permisos. Hasta entonces el dashboard
+   muestra `SIN_PERMISO`/`NO_DISPONIBLE` en esas dos aplicaciones.
+7. Ejecutar el bootstrap del primer `EGGHEAD_ADMIN` (y del primer
+   `ROBIN_MASTER` para recuperar el acceso a Robin) sobre la base real.
+   Tambien requiere aprobacion.
 
 ## Referencias
 

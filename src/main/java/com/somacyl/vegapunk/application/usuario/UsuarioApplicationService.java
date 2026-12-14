@@ -1,110 +1,215 @@
 package com.somacyl.vegapunk.application.usuario;
 
-import com.somacyl.vegapunk.application.usuario.dto.*;
+import com.somacyl.vegapunk.application.auth.AutorizacionDenegadaException;
+import com.somacyl.vegapunk.application.auth.PasswordHasher;
+import com.somacyl.vegapunk.application.auth.Sesion;
+import com.somacyl.vegapunk.application.usuario.dto.FiltroUsuarios;
+import com.somacyl.vegapunk.application.usuario.dto.PageResponse;
+import com.somacyl.vegapunk.application.usuario.dto.SesionesResponse;
+import com.somacyl.vegapunk.application.usuario.dto.UsuarioRequest;
+import com.somacyl.vegapunk.application.usuario.dto.UsuarioResponse;
 import com.somacyl.vegapunk.domain.model.usuario.App;
 import com.somacyl.vegapunk.domain.model.usuario.Rol;
 import com.somacyl.vegapunk.domain.model.usuario.Usuario;
 import com.somacyl.vegapunk.domain.port.out.UsuarioRepository;
+import com.somacyl.vegapunk.infrastructure.adapters.out.persistence.jpa.auth.AuthTokenDbo;
+import com.somacyl.vegapunk.infrastructure.adapters.out.persistence.jpa.auth.AuthTokenJpaRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.Base64;
+import java.time.LocalDateTime;
+import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Collectors;
 
+/**
+ * Gestion de usuarios del ecosistema.
+ *
+ * Todas las operaciones reciben la {@link Sesion} del llamante y comprueban
+ * rol <strong>y</strong> app antes de actuar: un administrador de Franky o de
+ * Robin no ve ni modifica usuarios de la otra aplicacion, y solo
+ * {@code EGGHEAD_ADMIN} de la app {@code EGGHEAD} alcance el ecosistema
+ * completo.
+ */
 @Service
 @Transactional
 public class UsuarioApplicationService {
     private final UsuarioRepository repository;
+    private final AuthTokenJpaRepository tokens;
 
-    public UsuarioApplicationService(UsuarioRepository repository) {
+    public UsuarioApplicationService(UsuarioRepository repository, AuthTokenJpaRepository tokens) {
         this.repository = repository;
+        this.tokens = tokens;
     }
 
-    public UsuarioResponse crear(UsuarioRequest request) {
+    public UsuarioResponse crear(Sesion sesion, UsuarioRequest request) {
         App app = parseApp(request.getApp());
-        Rol rol = Rol.valueOf(request.getRol());
+        exigirQuePuedaGestionar(sesion, app);
+        Rol rol = Rol.parse(request.getRol());
         validarRolApp(rol, app);
         if (repository.existePorUsernameYApp(request.getUsername(), app)) {
-            throw new IllegalArgumentException("El nombre de usuario ya existe en esa aplicación");
+            throw new IllegalArgumentException("El nombre de usuario ya existe en esa aplicacion");
         }
         if (repository.existePorEmailYApp(request.getEmail(), app)) {
-            throw new IllegalArgumentException("El email ya existe en esa aplicación");
+            throw new IllegalArgumentException("El email ya existe en esa aplicacion");
         }
-        String hash = hashPassword(request.getPassword());
+        String hash = PasswordHasher.hash(request.getPassword());
         Usuario usuario = Usuario.crearNuevo(request.getUsername(), request.getEmail(), hash,
                 request.getNombre(), request.getApellidos(), rol, app);
-        return toResponse(repository.guardar(usuario));
+        return UsuarioResponse.desde(repository.guardar(usuario));
+    }
+
+    /** Usuarios visibles para la sesion: todos si es plataforma, si no solo los de su app. */
+    @Transactional(readOnly = true)
+    public List<UsuarioResponse> listarVisibles(Sesion sesion) {
+        exigirQuePuedaConsultar(sesion);
+        return repository.listarTodos().stream()
+                .filter(u -> sesion.puedeGestionar(u.getApp()))
+                .map(UsuarioResponse::desde)
+                .collect(Collectors.toList());
     }
 
     @Transactional(readOnly = true)
-    public List<UsuarioResponse> listarTodos() {
-        return repository.listarTodos().stream().map(this::toResponse).collect(Collectors.toList());
+    public UsuarioResponse buscarVisible(Sesion sesion, Long id) {
+        Usuario usuario = buscar(id);
+        exigirQuePuedaGestionar(sesion, usuario.getApp());
+        return UsuarioResponse.desde(usuario);
     }
 
-    @Transactional(readOnly = true)
-    public UsuarioResponse buscarPorId(Long id) {
-        return repository.buscarPorId(id).map(this::toResponse)
-                .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado"));
-    }
-
-    public UsuarioResponse actualizar(Long id, UsuarioRequest request) {
-        Usuario usuario = repository.buscarPorId(id)
-                .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado"));
-        Rol rol = Rol.valueOf(request.getRol());
+    public UsuarioResponse actualizar(Sesion sesion, Long id, UsuarioRequest request) {
+        Usuario usuario = buscar(id);
+        // La app de destino sale del registro existente: el cuerpo no puede
+        // mover un usuario a otra aplicacion.
+        exigirQuePuedaGestionar(sesion, usuario.getApp());
+        Rol rol = Rol.parse(request.getRol());
         validarRolApp(rol, usuario.getApp());
         usuario.actualizarDatos(request.getNombre(), request.getApellidos(), request.getEmail(), rol);
-        return toResponse(repository.guardar(usuario));
+        return UsuarioResponse.desde(repository.guardar(usuario));
     }
 
-    public void eliminar(Long id) {
+    public void eliminar(Sesion sesion, Long id) {
+        Usuario usuario = buscar(id);
+        exigirQuePuedaGestionar(sesion, usuario.getApp());
+        if (usuario.getId().equals(sesion.usuarioId())) {
+            throw new IllegalArgumentException("No puedes eliminar tu propia cuenta");
+        }
         repository.eliminar(id);
     }
 
-    public void cambiarEstado(Long id, boolean activo) {
-        Usuario usuario = repository.buscarPorId(id)
-                .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado"));
+    public void cambiarEstado(Sesion sesion, Long id, boolean activo) {
+        Usuario usuario = buscar(id);
+        exigirQuePuedaGestionar(sesion, usuario.getApp());
+        if (!activo && usuario.getId().equals(sesion.usuarioId())) {
+            throw new IllegalArgumentException("No puedes desactivar tu propia cuenta");
+        }
         if (activo) usuario.activar();
         else usuario.desactivar();
         repository.guardar(usuario);
     }
 
-    private String hashPassword(String password) {
+    // ------------------------------------------------------------------
+    // Listado paginado, contrasenas y sesiones
+    // ------------------------------------------------------------------
+
+    /**
+     * Listado administrativo paginado. El alcance lo manda la sesion: la
+     * plataforma puede filtrar por cualquier aplicacion, un administrador de
+     * aplicacion solo obtendra usuarios de la suya aunque pida otra.
+     */
+    @Transactional(readOnly = true)
+    public PageResponse<UsuarioResponse> listarPaginado(Sesion sesion, FiltroUsuarios filtro,
+                                                        int pagina, int tamano) {
+        exigirQuePuedaConsultar(sesion);
+        App alcance = sesion.esPlataforma() ? filtro.app() : sesion.app();
+        int paginaSegura = Math.max(0, pagina);
+        int tamanoSeguro = Math.min(Math.max(1, tamano), FiltroUsuarios.TAMANO_MAXIMO);
+
+        List<Usuario> todos = repository.listarFiltrados(
+                alcance, filtro.rol(), filtro.activo(), filtro.busqueda());
+
+        int total = todos.size();
+        int desde = (int) Math.min((long) paginaSegura * tamanoSeguro, total);
+        int hasta = Math.min(desde + tamanoSeguro, total);
+        List<UsuarioResponse> items = todos.subList(desde, hasta).stream()
+                .map(UsuarioResponse::desde)
+                .collect(Collectors.toList());
+        return PageResponse.de(items, paginaSegura, tamanoSeguro, total);
+    }
+
+    /**
+     * Cambia la contrasena y revoca todas las sesiones abiertas del usuario,
+     * para que nadie siga usando el token emitido con la clave anterior.
+     * La contrasena nunca se devuelve ni se registra.
+     */
+    public void restablecerPassword(Sesion sesion, Long id, String password) {
+        Usuario usuario = buscar(id);
+        exigirQuePuedaGestionar(sesion, usuario.getApp());
+        usuario.cambiarPassword(PasswordHasher.hash(password));
+        repository.guardar(usuario);
+        tokens.revocarTodasDe(id);
+    }
+
+    /** Ultimo acceso y sesiones activas, sin exponer el valor de los tokens. */
+    @Transactional(readOnly = true)
+    public SesionesResponse sesiones(Sesion sesion, Long id) {
+        Usuario usuario = buscar(id);
+        exigirQuePuedaGestionar(sesion, usuario.getApp());
+
+        List<AuthTokenDbo> abiertas = tokens.findByUsuarioIdAndRevocadoFalse(id);
+        LocalDateTime ultimoAcceso = tokens.ultimoAccesoDe(id).orElse(usuario.getFechaCreacion());
+        LocalDateTime caduca = abiertas.stream()
+                .map(AuthTokenDbo::getExpiraEn)
+                .max(Comparator.naturalOrder())
+                .orElse(null);
+        return new SesionesResponse(id, ultimoAcceso, abiertas.size(), caduca);
+    }
+
+    // ------------------------------------------------------------------
+    // Autorizacion
+    // ------------------------------------------------------------------
+
+    private void exigirQuePuedaConsultar(Sesion sesion) {
+        if (sesion.esAdminDeAlgunaApp()) {
+            return;
+        }
+        throw new AutorizacionDenegadaException(
+                "La sesion " + sesion.descripcion() + " no tiene privilegios de administracion");
+    }
+
+    private void exigirQuePuedaGestionar(Sesion sesion, App app) {
+        if (sesion.puedeGestionar(app)) {
+            return;
+        }
+        throw new AutorizacionDenegadaException(
+                "La sesion " + sesion.descripcion() + " no gestiona usuarios de " + app);
+    }
+
+    // ------------------------------------------------------------------
+    // Validacion de entrada
+    // ------------------------------------------------------------------
+
+    private Usuario buscar(Long id) {
+        return repository.buscarPorId(id)
+                .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado"));
+    }
+
+    /**
+     * {@code null} o vacio conserva el comportamiento historico (FRANKY).
+     * Una cadena desconocida produce 400 en lugar de silenciosamente FRANKY.
+     */
+    private App parseApp(String app) {
+        if (app == null || app.isBlank()) return App.FRANKY;
         try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] encoded = digest.digest(password.getBytes(StandardCharsets.UTF_8));
-            return Base64.getEncoder().encodeToString(encoded);
-        } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException(e);
+            return App.valueOf(app.trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Aplicacion desconocida: " + app);
         }
     }
 
-    private App parseApp(String app) {
-        if (app == null || app.isBlank()) return App.FRANKY;
-        return App.valueOf(app.trim().toUpperCase());
-    }
-
+    /** Cada rol solo existe en la aplicacion de la que es propio. */
     private void validarRolApp(Rol rol, App app) {
-        boolean robin = rol.name().startsWith("ROBIN_");
-        if (app == App.ROBIN && !robin) throw new IllegalArgumentException("Rol no válido para ROBIN");
-        if (app == App.FRANKY && robin) throw new IllegalArgumentException("Rol no válido para FRANKY");
-    }
-
-    private UsuarioResponse toResponse(Usuario u) {
-        UsuarioResponse r = new UsuarioResponse();
-        r.setId(u.getId());
-        r.setUsername(u.getUsername());
-        r.setEmail(u.getEmail());
-        r.setNombre(u.getNombre());
-        r.setApellidos(u.getApellidos());
-        r.setRol(u.getRol().name());
-        r.setApp(u.getApp() != null ? u.getApp().name() : App.FRANKY.name());
-        r.setActivo(u.isActivo());
-        r.setAlcanceJson(u.getAlcanceJson());
-        r.setFechaCreacion(u.getFechaCreacion());
-        return r;
+        if (rol.appPropia() != app) {
+            throw new IllegalArgumentException("Rol no valido para " + app);
+        }
     }
 }

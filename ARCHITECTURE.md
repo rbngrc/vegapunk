@@ -32,15 +32,18 @@ producto se sirve desde su propio backend en produccion.
 
 ```
 src/main/java/com/somacyl/vegapunk/
-  application/auth/          # Login, validacion y revocacion de tokens
-  application/usuario/       # Casos de uso de usuarios
+  application/auth/          # Login, tokens, sesion y bootstrap de la 1a cuenta
+  application/usuario/       # Casos de uso de usuarios y roles
+  application/admin/         # Estado del ecosistema para el dashboard
   domain/model/usuario/      # Usuario, Rol, App
   domain/port/out/           # UsuarioRepository
   infrastructure/
     adapters/in/web/auth/    # /api/v1/auth
-    adapters/in/web/         # /api/v1/usuarios
+    adapters/in/web/         # /api/v1/usuarios, /api/v1/roles
+    adapters/in/web/admin/   # /api/v1/admin (paginado y estado)
     adapters/out/persistence/# JPA de usuarios y tokens
-    configuration/           # CORS y configuracion web
+    configuration/           # CORS, bootstrap y configuracion web
+    security/                # Filtro e interceptor de sesion
 ```
 
 ## API de identidad
@@ -50,11 +53,41 @@ src/main/java/com/somacyl/vegapunk/
 | `POST` | `/api/v1/auth/login` | `{username,password,app}` -> token persistido en BD. |
 | `GET` | `/api/v1/auth/me` | Valida `Authorization: Bearer <token>`. |
 | `POST` | `/api/v1/auth/logout` | Revoca el token. |
-| `GET/POST/PUT/DELETE` | `/api/v1/usuarios` | Gestion de usuarios (sin cambios de contrato). |
+| `GET/POST/PUT/DELETE` | `/api/v1/usuarios` | Gestion de usuarios (contrato historico: `GET` devuelve lista plana). |
+| `POST` | `/api/v1/usuarios/{id}/password` | Cambia la contrasena y revoca sus sesiones. |
+| `GET` | `/api/v1/usuarios/{id}/sesiones` | Ultimo acceso y sesiones activas, sin exponer tokens. |
+| `GET` | `/api/v1/admin/usuarios` | Listado paginado y filtrado (`page`,`size`,`app`,`rol`,`activo`,`q`). |
+| `GET` | `/api/v1/roles` | Catalogo de roles de la aplicacion de la sesion. |
+| `GET` | `/api/v1/roles/{rol}/usuarios` | Usuarios con ese rol, dentro del alcance. |
+| `GET` | `/api/v1/admin/status` | Estado real del ecosistema (solo plataforma). |
 
-`app` es `FRANKY` o `ROBIN`. Un usuario pertenece a una unica aplicacion; no hay
-crossover de credenciales. Los roles de Robin son `ROBIN_EMPRESA`,
-`ROBIN_CONTRATANTE`, `ROBIN_DIRECCION_OBRA` y `ROBIN_MASTER`.
+Todas las rutas de la tabla salvo `login` exigen `Authorization: Bearer`. El
+prefijo se comprueba en `SesionInterceptor` (401 sin sesion) y el alcance en el
+servicio (403 si la sesion no llega al recurso). La autorizacion evalua **rol y
+app a la vez**; ver `SECURITY.md`.
+
+`app` es `FRANKY`, `ROBIN` o `EGGHEAD`. Un usuario pertenece a una unica
+aplicacion; no hay crossover de credenciales. Los roles de Franky son
+`ADMIN_GENERAL`, `ADMIN_CHOPOS`, `ADMIN_FORESTAL`, `EMPRESA`, `CAMIONERO` y
+`AGENTE_FORESTAL_OPERARIO`; los de Robin son `ROBIN_EMPRESA`,
+`ROBIN_CONTRATANTE`, `ROBIN_DIRECCION_OBRA` y `ROBIN_MASTER`; la plataforma es
+`EGGHEAD_ADMIN`.
+
+### Bootstrap de la primera cuenta
+
+No existe ningun usuario por defecto ni ningun endpoint abierto de alta. Para
+crear el primer administrador se arranca una vez con:
+
+```bash
+set EGGHEAD_BOOTSTRAP_PASSWORD=...
+mvn spring-boot:run -Dspring-boot.run.profiles=postgres -Dspring-boot.run.arguments=\
+  "--egghead.bootstrap=true --egghead.bootstrap.username=admin --server.port=0"
+```
+
+La contrasena se lee de la variable de entorno o de la consola (nunca de
+argumentos ni del repositorio), se valida su longitud y se rechazan las
+predecibles. Creada la cuenta, el proceso se cierra solo; repetir la operacion
+da error porque el bootstrap queda cerrado.
 
 ## Persistencia
 
@@ -99,11 +132,19 @@ mvn spring-boot:run -Dspring-boot.run.profiles=postgres
 
 ## Seguridad
 
-Estado auditado (2026-12-02). Detalle y decisiones pendientes en `SECURITY.md`.
+Estado auditado (2026-12-02), cerrado el hallazgo critico el 2026-12-14. Detalle
+y decisiones pendientes en `SECURITY.md`.
 
-- **Critico**: `/api/v1/usuarios` no exige autenticacion. Cualquier cliente puede
-  listar, crear, actualizar o borrar usuarios, incluidos roles master. No se ha
-  impuesto una politica de roles porque no esta definida; propuesta en `SECURITY.md`.
+- **Sesion obligatoria** en `/api/v1/usuarios`, `/api/v1/roles` y
+  `/api/v1/admin/**`: sin token valido se responde 401, y el filtro falla
+  cerrado aunque se olvide la anotacion en un endpoint nuevo.
+- **Autorizacion rol + app**: `EGGHEAD_ADMIN` (`app=EGGHEAD`) es la plataforma y
+  solo accede a operaciones administrativas expresamente autorizadas;
+  `ADMIN_GENERAL` solo gestiona usuarios de Franky y `ROBIN_MASTER` solo los de
+  Robin. Se comprueba en el servicio, no solo en el enrutador (403).
+- **Sin credenciales por defecto**: el alta de la primera cuenta es un
+  procedimiento explicito de una sola vez (`--egghead.bootstrap`), sin endpoint
+  abierto y sin claves en el codigo ni en el repositorio.
 - Las cuentas semilla de `V202610060001` y `V202611160010` comparten un hash
   SHA-256 debil y una contrasena por defecto. Rotar/desactivar antes de exponer.
 - Contrasenas con SHA-256 sin sal, sin limite de intentos y tokens opacos
@@ -111,13 +152,32 @@ Estado auditado (2026-12-02). Detalle y decisiones pendientes en `SECURITY.md`.
 - Las respuestas de login/me/logout llevan `Cache-Control: no-store`; un token
   solo es valido para la `app` del usuario que lo genero.
 
+## Monitorizacion
+
+`GET /api/v1/admin/status` (solo la plataforma) devuelve el estado real del
+ecosistema. No se infiere la salud de un 401:
+
+- **Proceso**: peticion a una ruta inexistente. Cualquier respuesta HTTP
+  (404/405/401) significa que el proceso sirve; sin respuesta es `DOWN`.
+- **Base de datos de cada aplicacion**: endpoint barato que consulta la BD.
+  `200` -> `VERIFICADA`; `401/403` -> `NO_VERIFICADA` (nunca se da por buena la
+  salud); `5xx` -> `ERROR`. Los tres estados se reflejan en `UP`/`DEGRADADO`.
+- **PostgreSQL**: consulta JDBC directa (version y esquemas).
+- **Migraciones**: se lee el historial Flyway de Vegapunk y se comparan los
+  ficheros del classpath para contar pendientes. Los historiales de Franky y
+  Robin solo son legibles con el rol `egghead_monitor`
+  (`deploy/sql/04_egghead_monitor.sql`, **pendiente de aprobacion**); hasta
+  entonces se responde `SIN_PERMISO`/`NO_DISPONIBLE` en lugar de datos falsos.
+
+URLs y sondas en `application.properties` bajo `egghead.monitor.*`.
+
 ## Limites deliberados
 
 - Vegapunk **no** expone endpoints de negocio ni repositorios de Franky/Robin.
 - Los backends de negocio no consultan las tablas de Vegapunk: validan la sesion
   contra `/api/v1/auth/me` solo en las operaciones de identidad. El proxy de
   desarrollo y el controlador de pasarela evitan cambiar los contratos del frontend.
-- La autorizacion por endpoint (enforcement) sigue pendiente; hoy se conserva el
-  comportamiento historico para no romper funcionalidad. El plan de implantacion
-  (filtro, validacion de `app`, endpoints publicos y migracion del frontend) esta
-  en `SECURITY.md`.
+- La autorizacion por endpoint se implanto en 2026-12-14 para los recursos de
+  identidad (filtro de sesion + politica rol/app en el servicio). Los
+  backends de negocio siguen validando su propia sesion; el contrato de
+  `GET /api/v1/usuarios` no se ha tocado.
