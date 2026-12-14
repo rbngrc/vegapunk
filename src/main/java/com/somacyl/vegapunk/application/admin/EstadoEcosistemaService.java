@@ -8,6 +8,7 @@ import com.somacyl.vegapunk.application.admin.dto.EstadoEcosistema.Postgres;
 import com.somacyl.vegapunk.application.admin.dto.EstadoEcosistema.ResumenUsuarios;
 import com.somacyl.vegapunk.application.auth.AutorizacionDenegadaException;
 import com.somacyl.vegapunk.application.auth.Sesion;
+import com.somacyl.vegapunk.application.notificaciones.NotificacionesEventosService;
 import com.somacyl.vegapunk.domain.model.usuario.Usuario;
 import com.somacyl.vegapunk.domain.port.out.UsuarioRepository;
 import jakarta.annotation.PostConstruct;
@@ -34,7 +35,9 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -76,6 +79,9 @@ public class EstadoEcosistemaService {
     /** Secundaria de solo lectura para historiales ajenos; {@code null} si esta apagada. */
     private final DataSource monitorDataSource;
     private final UsuarioRepository usuarios;
+    private final ObjectProvider<NotificacionesEventosService> eventosProvider;
+    /** Ultimo estado observado por aplicacion, para avisar solo en transiciones. */
+    private final Map<String, String> ultimoEstadoPorApp = new ConcurrentHashMap<>();
 
     @Value("${egghead.monitor.url.vegapunk:http://localhost:8080}") private String urlVegapunk;
     @Value("${egghead.monitor.url.franky:http://localhost:8082}") private String urlFranky;
@@ -93,12 +99,14 @@ public class EstadoEcosistemaService {
     private final Deque<Error> errores = new ConcurrentLinkedDeque<>();
 
     public EstadoEcosistemaService(DataSource dataSource, UsuarioRepository usuarios,
-                                   @Qualifier("monitorDataSource") ObjectProvider<DataSource> monitorDataSource) {
+                                   @Qualifier("monitorDataSource") ObjectProvider<DataSource> monitorDataSource,
+                                   ObjectProvider<NotificacionesEventosService> eventosProvider) {
         this.dataSource = dataSource;
         this.usuarios = usuarios;
         // Bean opcional: sin el rol egghead_monitor se usa la fuente principal
         // y los historiales de Franky/Robin se clasifican sin permiso.
         this.monitorDataSource = monitorDataSource == null ? null : monitorDataSource.getIfAvailable();
+        this.eventosProvider = eventosProvider;
     }
 
     @PostConstruct
@@ -125,6 +133,8 @@ public class EstadoEcosistemaService {
 
         List<Usuario> todos = usuarios.listarTodos();
         int activos = (int) todos.stream().filter(Usuario::isActivo).count();
+
+        notificarTransiciones(aplicaciones, migraciones);
 
         return new EstadoEcosistema(
                 Instant.now(),
@@ -382,6 +392,59 @@ public class EstadoEcosistemaService {
     // ------------------------------------------------------------------
     // Utilidades
     // ------------------------------------------------------------------
+
+    /**
+     * Avisos de monitorizacion solo en transiciones de estado (evita un correo
+     * por cada consulta del dashboard) y ante migraciones en error.
+     */
+    private void notificarTransiciones(List<Aplicacion> aplicaciones, List<Migracion> migraciones) {
+        var eventos = eventosProvider == null ? null : eventosProvider.getIfAvailable();
+        if (eventos == null) {
+            return;
+        }
+        try {
+            for (Aplicacion app : aplicaciones) {
+                String anterior = ultimoEstadoPorApp.put(app.id(), app.estado());
+                if (anterior == null || anterior.equals(app.estado())) {
+                    continue;
+                }
+                if ("DOWN".equals(app.estado())) {
+                    eventos.publicar("PLATAFORMA", "APLICACION_CAIDA", "CRITICAL", app.id(),
+                            "Aplicacion no disponible",
+                            "La aplicacion " + app.nombre() + " (" + app.url() + ") no responde. "
+                                    + (app.ultimoError() == null ? "" : "Detalle: " + app.ultimoError()),
+                            "monitorizacion", app.id(), "app-caida:" + app.id());
+                } else if ("DEGRADADO".equals(app.estado())) {
+                    eventos.publicar("PLATAFORMA", "APLICACION_DEGRADADA", "WARNING", app.id(),
+                            "Aplicacion degradada",
+                            "La aplicacion " + app.nombre() + " responde pero su base de datos "
+                                    + "no se ha podido verificar (" + app.verificacionBaseDatos() + ").",
+                            "monitorizacion", app.id(), "app-degradada:" + app.id());
+                } else if ("UP".equals(app.estado())) {
+                    eventos.publicar("PLATAFORMA", "APLICACION_RECUPERADA", "INFO", app.id(),
+                            "Aplicacion recuperada",
+                            "La aplicacion " + app.nombre() + " vuelve a estar disponible "
+                                    + "con su base de datos verificada.",
+                            "monitorizacion", app.id(), null);
+                }
+            }
+            for (Migracion migracion : migraciones) {
+                if ("ERROR".equals(migracion.estado()) || "CON_FALLOS".equals(migracion.estado())) {
+                    eventos.publicar("PLATAFORMA", "MIGRACION_ERROR", "ERROR", migracion.app(),
+                            "Fallo de migracion en " + migracion.app(),
+                            "Se ha detectado un error en las migraciones de " + migracion.app()
+                                    + ". Estado: " + migracion.estado()
+                                    + ". Ultima migracion correcta: "
+                                    + (migracion.ultimaAplicada() == null ? "ninguna" : migracion.ultimaAplicada())
+                                    + ". " + (migracion.mensaje() == null ? "" : migracion.mensaje()),
+                            "monitorizacion", migracion.app(),
+                            "migracion:" + migracion.app() + ":" + migracion.estado());
+                }
+            }
+        } catch (RuntimeException ignorada) {
+            // Nunca romper la consulta de estado por un aviso.
+        }
+    }
 
     private void exigirPlataforma(Sesion sesion) {
         if (sesion.esPlataforma()) {

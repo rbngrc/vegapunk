@@ -227,7 +227,10 @@ class EstadoEcosistemaControllerTest {
                 .andExpect(jsonPath("$.migraciones[0].app").value("VEGAPUNK"))
                 .andExpect(jsonPath("$.migraciones[0].aplicadas").value(3))
                 .andExpect(jsonPath("$.migraciones[0].fallos").value(1))
-                .andExpect(jsonPath("$.migraciones[0].pendientes").value(1))
+                // El historial de prueba marca aplicadas 3 versiones; quedan
+                // pendientes el resto de ficheros del classpath (incluida la
+                // migracion de permisos/notificaciones de la fase de seguridad).
+                .andExpect(jsonPath("$.migraciones[0].pendientes").value(2))
                 .andExpect(jsonPath("$.migraciones[0].estado").value("CON_FALLOS"));
     }
 

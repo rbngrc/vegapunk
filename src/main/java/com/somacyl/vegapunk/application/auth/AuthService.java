@@ -1,5 +1,6 @@
 package com.somacyl.vegapunk.application.auth;
 
+import com.somacyl.vegapunk.application.notificaciones.NotificacionesEventosService;
 import com.somacyl.vegapunk.application.usuario.dto.LoginRequest;
 import com.somacyl.vegapunk.application.usuario.dto.LoginResponse;
 import com.somacyl.vegapunk.domain.model.usuario.App;
@@ -22,14 +23,18 @@ public class AuthService {
 
     private final UsuarioRepository usuarioRepository;
     private final AuthTokenJpaRepository tokenRepository;
+    private final NotificacionesEventosService eventos;
 
-    public AuthService(UsuarioRepository usuarioRepository, AuthTokenJpaRepository tokenRepository) {
+    public AuthService(UsuarioRepository usuarioRepository, AuthTokenJpaRepository tokenRepository,
+                       NotificacionesEventosService eventos) {
         this.usuarioRepository = usuarioRepository;
         this.tokenRepository = tokenRepository;
+        this.eventos = eventos;
     }
 
     public Optional<LoginResponse> login(LoginRequest request) {
-        return parseApp(request.getApp())
+        Optional<App> appOpt = parseApp(request.getApp());
+        Optional<LoginResponse> resultado = appOpt
                 .flatMap(app -> usuarioRepository.buscarPorUsernameYApp(request.getUsername(), app))
                 .filter(Usuario::isActivo)
                 .filter(u -> PasswordHasher.coincide(request.getPassword(), u.getPasswordHash()))
@@ -40,6 +45,21 @@ public class AuthService {
                             (u.getNombre() + " " + (u.getApellidos() == null ? "" : u.getApellidos())).trim(),
                             token, u.getAlcanceJson());
                 });
+        if (resultado.isEmpty() && request.getUsername() != null && !request.getUsername().isBlank()) {
+            // Aviso de seguridad (sin secretos): deduplicado por usuario+app.
+            try {
+                String appTexto = appOpt.map(App::name).orElse("DESCONOCIDA");
+                eventos.publicar("SEGURIDAD", "LOGIN_FALLIDO", "WARNING", appTexto,
+                        "Intento de acceso no autorizado",
+                        "Se ha producido un intento de acceso no valido para el usuario "
+                                + request.getUsername() + " en la aplicacion " + appTexto + ".",
+                        request.getUsername(), request.getUsername(),
+                        "login-fallo:" + appTexto + ":" + request.getUsername().toLowerCase());
+            } catch (RuntimeException ignorada) {
+                // Notificar nunca debe alterar el resultado del login.
+            }
+        }
+        return resultado;
     }
 
     /**

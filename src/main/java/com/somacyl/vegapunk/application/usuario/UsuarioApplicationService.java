@@ -3,6 +3,8 @@ package com.somacyl.vegapunk.application.usuario;
 import com.somacyl.vegapunk.application.auth.AutorizacionDenegadaException;
 import com.somacyl.vegapunk.application.auth.PasswordHasher;
 import com.somacyl.vegapunk.application.auth.Sesion;
+import com.somacyl.vegapunk.application.notificaciones.NotificacionesEventosService;
+import com.somacyl.vegapunk.application.seguridad.AuditoriaService;
 import com.somacyl.vegapunk.application.usuario.dto.FiltroUsuarios;
 import com.somacyl.vegapunk.application.usuario.dto.PageResponse;
 import com.somacyl.vegapunk.application.usuario.dto.SesionesResponse;
@@ -36,10 +38,16 @@ import java.util.stream.Collectors;
 public class UsuarioApplicationService {
     private final UsuarioRepository repository;
     private final AuthTokenJpaRepository tokens;
+    private final AuditoriaService auditoria;
+    private final NotificacionesEventosService eventos;
 
-    public UsuarioApplicationService(UsuarioRepository repository, AuthTokenJpaRepository tokens) {
+    public UsuarioApplicationService(UsuarioRepository repository, AuthTokenJpaRepository tokens,
+                                     AuditoriaService auditoria,
+                                     NotificacionesEventosService eventos) {
         this.repository = repository;
         this.tokens = tokens;
+        this.auditoria = auditoria;
+        this.eventos = eventos;
     }
 
     public UsuarioResponse crear(Sesion sesion, UsuarioRequest request) {
@@ -56,7 +64,15 @@ public class UsuarioApplicationService {
         String hash = PasswordHasher.hash(request.getPassword());
         Usuario usuario = Usuario.crearNuevo(request.getUsername(), request.getEmail(), hash,
                 request.getNombre(), request.getApellidos(), rol, app);
-        return UsuarioResponse.desde(repository.guardar(usuario));
+        Usuario guardado = repository.guardar(usuario);
+        auditoria.registrar(sesion, "USUARIO_CREADO", "usuario", guardado.getUsername(), app,
+                "Usuario " + guardado.getUsername() + " creado con rol " + rol.name());
+        avisar(sesion, "USUARIOS", "USUARIO_CREADO", "INFO", app.name(),
+                "Nuevo usuario creado", "Se ha creado un nuevo usuario en la aplicacion "
+                        + app + ". Usuario: " + guardado.getUsername()
+                        + ". Rol asignado: " + rol.name() + ".",
+                guardado.getUsername(), null);
+        return UsuarioResponse.desde(guardado);
     }
 
     /** Usuarios visibles para la sesion: todos si es plataforma, si no solo los de su app. */
@@ -83,8 +99,19 @@ public class UsuarioApplicationService {
         exigirQuePuedaGestionar(sesion, usuario.getApp());
         Rol rol = Rol.parse(request.getRol());
         validarRolApp(rol, usuario.getApp());
+        Rol rolAnterior = usuario.getRol();
         usuario.actualizarDatos(request.getNombre(), request.getApellidos(), request.getEmail(), rol);
-        return UsuarioResponse.desde(repository.guardar(usuario));
+        Usuario guardado = repository.guardar(usuario);
+        auditoria.registrar(sesion, "USUARIO_ACTUALIZADO", "usuario", guardado.getUsername(),
+                guardado.getApp(), "Datos de " + guardado.getUsername() + " actualizados"
+                        + (rolAnterior != rol ? " (rol: " + rolAnterior + " -> " + rol + ")" : ""));
+        if (rolAnterior != rol) {
+            avisar(sesion, "USUARIOS", "USUARIO_ROL_CAMBIADO", "WARNING", guardado.getApp().name(),
+                    "Rol de usuario cambiado", "El usuario " + guardado.getUsername() + " en "
+                            + guardado.getApp() + " ha pasado de " + rolAnterior + " a " + rol + ".",
+                    guardado.getUsername(), null);
+        }
+        return UsuarioResponse.desde(guardado);
     }
 
     public void eliminar(Sesion sesion, Long id) {
@@ -93,7 +120,15 @@ public class UsuarioApplicationService {
         if (usuario.getId().equals(sesion.usuarioId())) {
             throw new IllegalArgumentException("No puedes eliminar tu propia cuenta");
         }
+        String username = usuario.getUsername();
+        App app = usuario.getApp();
         repository.eliminar(id);
+        auditoria.registrar(sesion, "USUARIO_ELIMINADO", "usuario", username, app,
+                "Usuario " + username + " eliminado");
+        avisar(sesion, "USUARIOS", "USUARIO_ELIMINADO", "WARNING", app.name(),
+                "Usuario eliminado", "Se ha eliminado el usuario " + username
+                        + " de la aplicacion " + app + ".",
+                username, null);
     }
 
     public void cambiarEstado(Sesion sesion, Long id, boolean activo) {
@@ -105,6 +140,15 @@ public class UsuarioApplicationService {
         if (activo) usuario.activar();
         else usuario.desactivar();
         repository.guardar(usuario);
+        auditoria.registrar(sesion, activo ? "USUARIO_ACTIVADO" : "USUARIO_DESACTIVADO",
+                "usuario", usuario.getUsername(), usuario.getApp(),
+                "Usuario " + usuario.getUsername() + (activo ? " activado" : " desactivado"));
+        avisar(sesion, "USUARIOS", activo ? "USUARIO_ACTIVADO" : "USUARIO_DESACTIVADO",
+                activo ? "INFO" : "WARNING", usuario.getApp().name(),
+                activo ? "Usuario activado" : "Usuario desactivado",
+                "El usuario " + usuario.getUsername() + " de " + usuario.getApp()
+                        + " ha sido " + (activo ? "activado" : "desactivado") + ".",
+                usuario.getUsername(), null);
     }
 
     // ------------------------------------------------------------------
@@ -147,6 +191,25 @@ public class UsuarioApplicationService {
         usuario.cambiarPassword(PasswordHasher.hash(password));
         repository.guardar(usuario);
         tokens.revocarTodasDe(id);
+        auditoria.registrar(sesion, "CREDENCIAL_CAMBIADA", "usuario", usuario.getUsername(),
+                usuario.getApp(), "Contrasena restablecida para " + usuario.getUsername()
+                        + " (sesiones revocadas)");
+        avisar(sesion, "SEGURIDAD", "CREDENCIAL_CAMBIADA", "WARNING", usuario.getApp().name(),
+                "Contrasena restablecida", "Se ha restablecido la contrasena de "
+                        + usuario.getUsername() + " en " + usuario.getApp()
+                        + " y se han revocado sus sesiones.",
+                usuario.getUsername(), null);
+    }
+
+    /** Publicar un evento nunca debe romper la operacion de negocio. */
+    private void avisar(Sesion sesion, String categoria, String tipo, String severidad, String app,
+                        String titulo, String descripcion, String afectado, String dedupeClave) {
+        try {
+            eventos.publicar(categoria, tipo, severidad, app, titulo, descripcion,
+                    sesion == null ? null : sesion.username(), afectado, dedupeClave);
+        } catch (RuntimeException ignorada) {
+            // El evento queda como mucho sin enviar; la operacion ya termino.
+        }
     }
 
     /** Ultimo acceso y sesiones activas, sin exponer el valor de los tokens. */

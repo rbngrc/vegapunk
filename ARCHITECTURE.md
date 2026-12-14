@@ -180,6 +180,42 @@ secundaria se activa, sus credenciales llegan por `EGGHEAD_MONITOR_DB_*` (o
 reutiliza las de `spring.datasource.*`) y su activacion exige haber aplicado
 antes el script 04.
 
+## Seguridad granular y notificaciones
+
+Sobre el modelo heredado (un rol por usuario, `usuarios.rol`/`app`) se anade una
+capa aditiva, sin tocar logins ni contratos:
+
+- **Catalogo de permisos** (`permisos_catalogo`): cada aplicacion declara sus
+  permisos `recurso.accion` (alta manual o `POST /api/v1/catalogo/permisos/sync`,
+  idempotente y solo para su propia aplicacion o la plataforma). Cada permiso
+  declara los alcances que la aplicacion puede aplicar; hoy todos son `GLOBAL`
+  porque en Franky/Robin aun no existe asignacion usuario-centro/obra que
+  aplicar en datos (extension identificada, no fingida).
+- **Roles definidos** (`roles_definicion`, `rol_permisos`): los 11 roles del
+  enum existen como roles de sistema protegidos (no editables ni eliminables;
+  duplicables) y Egghead puede crear roles personalizados por aplicacion con
+  permisos y alcance por permiso.
+- **Asignaciones** (`usuario_roles`, `usuario_permisos_denegados`): un usuario
+  solo puede tener roles de su propia aplicacion; una denegacion explicita
+  gana siempre a cualquier rol. Los permisos efectivos se calculan en servidor
+  (`PermisosEfectivosService`): nada se concede por omision y no viajan en el
+  token (TTL 12 h), asi que retirar un rol surte efecto en la siguiente
+  comprobacion.
+- **Comprobacion en backends**: `GET /api/v1/auth/permisos?app=&codigo=` y el
+  campo aditivo `permisos` de `GET /auth/me` dan a Franky/Robin el mecanismo
+  para verificar permiso y alcance en su backend. **Pendiente de rollout**:
+  hoy sus endpoints de negocio no validan token; activarlo exige que sus
+  frontends envien `Authorization` en cada llamada (fase separada y verificada).
+- **Auditoria** (`auditoria_eventos`, `GET /api/v1/auditoria`): altas y cambios
+  de usuarios, roles, permisos, asignaciones y destinatarios, sin secretos.
+- **Notificaciones**: eventos por categoria/severidad (USUARIOS,
+  ROLES_PERMISOS, SEGURIDAD, PLATAFORMA, ADMINISTRACION; INFO..CRITICAL) con
+  destinatarios administrables, verificacion por correo, preferencias por
+  categoria, outbox persistente con reintentos y deduplicacion de 10 minutos.
+  SMTP solo por entorno (`EGGHEAD_MAIL_*`); sin configurar, Vegapunk funciona
+  igual y los envios quedan `NO_CONFIGURADO`. El correo nunca bloquea la
+  operacion que lo origina.
+
 ## Limites deliberados
 
 - Vegapunk **no** expone endpoints de negocio ni repositorios de Franky/Robin.

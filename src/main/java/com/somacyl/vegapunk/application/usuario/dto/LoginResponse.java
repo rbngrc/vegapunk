@@ -1,5 +1,7 @@
 package com.somacyl.vegapunk.application.usuario.dto;
 
+import java.util.List;
+
 public class LoginResponse {
     private String username;
     private String rol;
@@ -7,6 +9,8 @@ public class LoginResponse {
     private String nombreCompleto;
     private String token;
     private String alcanceJson;
+    /** Permisos efectivos calculados por Vegapunk (solo en /auth/me; aditivo). */
+    private List<PermisoEfectivoResponse> permisos = List.of();
 
     public LoginResponse() {}
     public LoginResponse(String username, String rol, String app, String nombreCompleto, String token) {
@@ -33,4 +37,8 @@ public class LoginResponse {
     public void setToken(String token) { this.token = token; }
     public String getAlcanceJson() { return alcanceJson; }
     public void setAlcanceJson(String alcanceJson) { this.alcanceJson = alcanceJson; }
+    public List<PermisoEfectivoResponse> getPermisos() { return permisos; }
+    public void setPermisos(List<PermisoEfectivoResponse> permisos) {
+        this.permisos = permisos == null ? List.of() : permisos;
+    }
 }
