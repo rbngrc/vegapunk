@@ -1,0 +1,70 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      VEGAPUNK_DB_PASSWORD: ${VEGAPUNK_DB_PASSWORD}
+      FRANKY_DB_PASSWORD: ${FRANKY_DB_PASSWORD}
+      ROBIN_DB_PASSWORD: ${ROBIN_DB_PASSWORD}
+    ports:
+      # Solo accesible desde el host para administracion; no exponer a Internet.
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./sql/01_schemas_and_roles.sql:/docker-entrypoint-initdb.d/01_schemas_and_roles.sql:ro
+      - ./sql/02_roles_passwords.sh:/docker-entrypoint-initdb.d/02_roles_passwords.sh:ro
+
+  vegapunk:
+    build: ..
+    environment:
+      VEGAPUNK_DB_URL: jdbc:postgresql://db:5432/${POSTGRES_DB}
+      VEGAPUNK_DB_USER: vegapunk_app
+      VEGAPUNK_DB_PASSWORD: ${VEGAPUNK_DB_PASSWORD}
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  robin:
+    build:
+      context: ../../robin
+      dockerfile: backend/Dockerfile
+    environment:
+      ROBIN_DB_URL: jdbc:postgresql://db:5432/${POSTGRES_DB}
+      ROBIN_DB_USER: robin_app
+      ROBIN_DB_PASSWORD: ${ROBIN_DB_PASSWORD}
+      VEGAPUNK_AUTH_URL: http://vegapunk:8080
+    ports:
+      - "8081:8081"
+    depends_on:
+      db:
+        condition: service_healthy
+      vegapunk:
+        condition: service_started
+
+  franky:
+    build: ../../lagalley/backend
+    environment:
+      FRANKY_DB_URL: jdbc:postgresql://db:5432/${POSTGRES_DB}
+      FRANKY_DB_USER: franky_app
+      FRANKY_DB_PASSWORD: ${FRANKY_DB_PASSWORD}
+      VEGAPUNK_AUTH_URL: http://vegapunk:8080
+      SIGPAC_CACHE_PATH: /var/cache/sigpac/
+    ports:
+      - "8082:8082"
+    depends_on:
+      db:
+        condition: service_healthy
+      vegapunk:
+        condition: service_started
+
+volumes:
+  db-data:

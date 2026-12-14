@@ -39,3 +39,7 @@ server-err.log
 effective-pom.xml
 estructura_vegapunk.txt
 .gitattributes
+
+### Entorno local ###
+.env
+deploy/.env

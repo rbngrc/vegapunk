@@ -1,0 +1,279 @@
+-- =============================================================================
+-- MIGRACION MANUAL DE DATOS: public -> vegapunk / franky / robin
+-- =============================================================================
+-- EJEMPLO. NO EJECUTAR AUTOMATICAMENTE.
+--
+-- Objetivo: separar fisicamente las tablas de cada aplicacion conservando los
+-- datos y permitiendo volver atras. Es una operacion de ventana de
+-- mantenimiento.
+--
+-- Requisitos:
+--   1. Haber ejecutado 01_schemas_and_roles.sql (schemas, roles y grants).
+--   2. Parar Vegapunk, Franky y Robin.
+--   3. Copia de seguridad completa de la base de datos.
+--   4. Revisar el resultado de las consultas de PREFLIGHT.
+--
+-- IMPORTANTE: este script no se ha ejecutado en este entorno (no hay PostgreSQL
+-- ni Docker disponibles). Validar en una base de staging antes de produccion.
+-- =============================================================================
+
+
+-- =============================================================================
+-- 1. PREFLIGHT (ejecutar como superusuario y revisar antes de mover)
+-- =============================================================================
+
+-- 1.1 Tablas actuales en public. Comparar con la lista esperada de abajo.
+SELECT table_name
+FROM information_schema.tables
+WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+ORDER BY table_name;
+
+-- Lista esperada (si falta alguna, NO continuar: usar la opcion B o completar
+-- antes las migraciones que falten):
+--   vegapunk: usuarios, auth_tokens
+--   franky:   parcelas, camiones, camioneros, transportes, centros, lotes,
+--             personal_asignado, maquinaria_asignada, proveedores, expedientes,
+--             personal, maquinaria
+--   robin:    presupuestos, ejecuciones, catalogo_items, parametros
+
+-- 1.2 Columnas de las tablas que mas han cambiado. Deben coincidir con la
+--     ultima migracion de cada aplicacion.
+SELECT table_name, column_name, data_type
+FROM information_schema.columns
+WHERE table_schema = 'public'
+  AND table_name IN ('usuarios', 'presupuestos', 'transportes', 'expedientes',
+                     'personal', 'maquinaria', 'personal_asignado',
+                     'maquinaria_asignada', 'auth_tokens')
+ORDER BY table_name, ordinal_position;
+
+-- 1.2b Claves primarias, unicas y foraneas. Revisar que las relaciones entre
+--      tablas (por ejemplo auth_tokens -> usuarios) existen antes de mover.
+SELECT conrelid::regclass AS tabla,
+       conname AS restriccion,
+       contype AS tipo,
+       pg_get_constraintdef(oid) AS definicion
+FROM pg_constraint
+WHERE connamespace = 'public'::regnamespace
+  AND contype IN ('p', 'u', 'f')
+ORDER BY 1, 2;
+
+-- 1.2c Indices existentes. Los indices se mueven con la tabla, pero conviene
+--      confirmar que estan antes del baseline.
+SELECT tablename, indexname, indexdef
+FROM pg_indexes
+WHERE schemaname = 'public'
+ORDER BY tablename, indexname;
+
+-- 1.3 Historial Flyway compartido (solo informativo).
+SELECT installed_rank, version, description, success
+FROM public.flyway_schema_history
+ORDER BY installed_rank;
+
+-- 1.4 Si la base esta por detras de la ultima migracion de la aplicacion,
+--     NO usar el bloque 2 (mover + baseline). Usar la opcion B del bloque 5.
+
+
+-- =============================================================================
+-- 2. OPCION A: MOVER TABLAS (solo si el preflight confirma que el esquema
+--    actual ya contiene todas las tablas y columnas de la ultima migracion)
+-- =============================================================================
+
+BEGIN;
+
+-- Vegapunk (identidad)
+ALTER TABLE public.usuarios     SET SCHEMA vegapunk;
+ALTER TABLE public.auth_tokens  SET SCHEMA vegapunk;
+
+-- Franky (trazabilidad)
+ALTER TABLE public.parcelas              SET SCHEMA franky;
+ALTER TABLE public.camiones              SET SCHEMA franky;
+ALTER TABLE public.camioneros            SET SCHEMA franky;
+ALTER TABLE public.transportes           SET SCHEMA franky;
+ALTER TABLE public.centros               SET SCHEMA franky;
+ALTER TABLE public.lotes                 SET SCHEMA franky;
+ALTER TABLE public.personal_asignado     SET SCHEMA franky;
+ALTER TABLE public.maquinaria_asignada   SET SCHEMA franky;
+ALTER TABLE public.proveedores           SET SCHEMA franky;
+ALTER TABLE public.expedientes           SET SCHEMA franky;
+ALTER TABLE public.personal              SET SCHEMA franky;
+ALTER TABLE public.maquinaria            SET SCHEMA franky;
+
+-- Robin (presupuestos)
+ALTER TABLE public.presupuestos    SET SCHEMA robin;
+ALTER TABLE public.ejecuciones     SET SCHEMA robin;
+ALTER TABLE public.catalogo_items  SET SCHEMA robin;
+ALTER TABLE public.parametros      SET SCHEMA robin;
+
+COMMIT;
+
+-- 2.1 Transferir la propiedad de las tablas a los usuarios de aplicacion.
+--     Es necesario para que las futuras migraciones Flyway puedan ejecutar
+--     ALTER TABLE (los GRANT de DML no dan privilegios de propietario).
+DO $$
+DECLARE r record;
+BEGIN
+    FOR r IN SELECT tablename FROM pg_tables WHERE schemaname = 'vegapunk' LOOP
+        EXECUTE format('ALTER TABLE vegapunk.%I OWNER TO vegapunk_app', r.tablename);
+    END LOOP;
+    FOR r IN SELECT tablename FROM pg_tables WHERE schemaname = 'franky' LOOP
+        EXECUTE format('ALTER TABLE franky.%I OWNER TO franky_app', r.tablename);
+    END LOOP;
+    FOR r IN SELECT tablename FROM pg_tables WHERE schemaname = 'robin' LOOP
+        EXECUTE format('ALTER TABLE robin.%I OWNER TO robin_app', r.tablename);
+    END LOOP;
+END $$;
+
+-- 2.2 Transferir tambien las secuencias (BIGSERIAL).
+DO $$
+DECLARE r record;
+BEGIN
+    FOR r IN SELECT sequencename FROM pg_sequences WHERE schemaname = 'vegapunk' LOOP
+        EXECUTE format('ALTER SEQUENCE vegapunk.%I OWNER TO vegapunk_app', r.sequencename);
+    END LOOP;
+    FOR r IN SELECT sequencename FROM pg_sequences WHERE schemaname = 'franky' LOOP
+        EXECUTE format('ALTER SEQUENCE franky.%I OWNER TO franky_app', r.sequencename);
+    END LOOP;
+    FOR r IN SELECT sequencename FROM pg_sequences WHERE schemaname = 'robin' LOOP
+        EXECUTE format('ALTER SEQUENCE robin.%I OWNER TO robin_app', r.sequencename);
+    END LOOP;
+END $$;
+
+-- 2.3 Refrescar grants (re-ejecutar 01_schemas_and_roles.sql como superusuario).
+--     Equivalente minimo:
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA vegapunk TO vegapunk_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA vegapunk TO vegapunk_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA franky TO franky_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA franky TO franky_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA robin TO robin_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA robin TO robin_app;
+
+-- 2.4 Baseline explicito de Flyway (una sola vez), DESPUES de verificar 2.1-2.3.
+--     No dejar baseline-on-migrate activado de forma permanente.
+--
+--   Vegapunk: baseline en 202611160009 (schema ya con `app` y `alcance_json`).
+--   Asi Flyway ejecuta despues 202611160010 (seed Robin), que es idempotente
+--   (`ON CONFLICT (username, app) DO NOTHING`) y no duplica si ya existia.
+--     java -jar app.jar --spring.profiles.active=postgres \
+--       --spring.flyway.baseline-on-migrate=true \
+--       --spring.flyway.baseline-version=202611160009
+--
+--   Franky: baseline en 202611160004 (schema ya con `personal` y `maquinaria`).
+--   Asi Flyway ejecuta 202611160005 (ALTER de tipos), que es seguro si ya se
+--   aplico porque el tipo destino es el mismo.
+--     java -jar app.jar --spring.profiles.active=postgres \
+--       --spring.flyway.baseline-on-migrate=true \
+--       --spring.flyway.baseline-version=202611160004
+--
+--   Robin: sus migraciones son idempotentes (CREATE/ALTER IF NOT EXISTS), por lo
+--   que puede arrancar sin baseline. Si se prefiere baseline explicito:
+--       --spring.flyway.baseline-version=202611160007
+--
+--   Solo hacer baseline si el preflight confirma que el schema movido ya tiene
+--   TODAS las tablas y columnas de esa version. En caso contrario, usar la
+--   opcion B (copiar datos a un schema creado desde cero por Flyway).
+
+
+-- =============================================================================
+-- 3. VERIFICACION
+-- =============================================================================
+
+-- 3.1 No deben quedar tablas de negocio en public (debe devolver 0 filas).
+SELECT table_name
+FROM information_schema.tables
+WHERE table_schema = 'public'
+  AND table_name IN ('usuarios', 'auth_tokens', 'parcelas', 'camiones',
+                     'camioneros', 'transportes', 'centros', 'lotes',
+                     'personal_asignado', 'maquinaria_asignada', 'proveedores',
+                     'expedientes', 'personal', 'maquinaria', 'presupuestos',
+                     'ejecuciones', 'catalogo_items', 'parametros');
+
+-- 3.2 Grants efectivos por aplicacion.
+SELECT grantee, table_schema, table_name, privilege_type
+FROM information_schema.role_table_grants
+WHERE grantee IN ('vegapunk_app', 'franky_app', 'robin_app')
+ORDER BY grantee, table_schema, table_name, privilege_type;
+
+-- 3.3 Aislamiento negativo. Cada consulta debe fallar con "permission denied".
+--     Ejecutar como superusuario y restaurar el rol al terminar.
+SET ROLE franky_app;
+SELECT count(*) FROM robin.presupuestos;   -- debe fallar
+RESET ROLE;
+
+SET ROLE robin_app;
+SELECT count(*) FROM franky.parcelas;      -- debe fallar
+RESET ROLE;
+
+SET ROLE vegapunk_app;
+SELECT count(*) FROM franky.parcelas;      -- debe fallar
+RESET ROLE;
+
+-- 3.4 Recuentos antes/despues. Guardar los valores del preflight y compararlos.
+SELECT 'vegapunk.usuarios' AS tabla, count(*) FROM vegapunk.usuarios
+UNION ALL SELECT 'vegapunk.auth_tokens', count(*) FROM vegapunk.auth_tokens
+UNION ALL SELECT 'franky.parcelas', count(*) FROM franky.parcelas
+UNION ALL SELECT 'franky.transportes', count(*) FROM franky.transportes
+UNION ALL SELECT 'robin.presupuestos', count(*) FROM robin.presupuestos
+UNION ALL SELECT 'robin.ejecuciones', count(*) FROM robin.ejecuciones;
+
+-- 3.5 Arrancar cada aplicacion con el perfil postgres y comprobar:
+--     - Flyway no aplica migraciones pendientes inesperadas.
+--     - Hibernate validate no falla.
+--     - Login y una operacion de negocio funcionan.
+
+
+-- =============================================================================
+-- 4. ROLLBACK (solo si se ha parado la aplicacion y hay copia de seguridad)
+-- =============================================================================
+-- Si las aplicaciones han escrito datos despues del cambio, una copia de
+-- seguridad es la unica forma de recuperarlos. Este bloque solo devuelve las
+-- tablas a public.
+--
+-- BEGIN;
+-- ALTER TABLE vegapunk.usuarios     SET SCHEMA public;
+-- ALTER TABLE vegapunk.auth_tokens  SET SCHEMA public;
+-- ALTER TABLE franky.parcelas             SET SCHEMA public;
+-- ALTER TABLE franky.camiones             SET SCHEMA public;
+-- ALTER TABLE franky.camioneros           SET SCHEMA public;
+-- ALTER TABLE franky.transportes          SET SCHEMA public;
+-- ALTER TABLE franky.centros              SET SCHEMA public;
+-- ALTER TABLE franky.lotes                SET SCHEMA public;
+-- ALTER TABLE franky.personal_asignado    SET SCHEMA public;
+-- ALTER TABLE franky.maquinaria_asignada  SET SCHEMA public;
+-- ALTER TABLE franky.proveedores          SET SCHEMA public;
+-- ALTER TABLE franky.expedientes          SET SCHEMA public;
+-- ALTER TABLE franky.personal             SET SCHEMA public;
+-- ALTER TABLE franky.maquinaria           SET SCHEMA public;
+-- ALTER TABLE robin.presupuestos    SET SCHEMA public;
+-- ALTER TABLE robin.ejecuciones     SET SCHEMA public;
+-- ALTER TABLE robin.catalogo_items  SET SCHEMA public;
+-- ALTER TABLE robin.parametros      SET SCHEMA public;
+-- COMMIT;
+--
+-- Las tablas de historial flyway_schema_history_* pueden quedarse en sus
+-- schemas; no afectan al perfil legacy `public`.
+
+
+-- =============================================================================
+-- 5. OPCION B: COPIAR DATOS A UN SCHEMA CREADO DESDE CERO (recomendada si la
+--    base antigua esta por detras de la ultima migracion)
+-- =============================================================================
+-- 1. Crear los schemas (01).
+-- 2. Arrancar cada aplicacion con el perfil postgres sobre el schema vacio y
+--    dejar que Flyway cree todas las tablas. Parar la aplicacion.
+-- 3. Copiar los datos con columnas explicitas. Ejemplo:
+--
+--    INSERT INTO franky.parcelas (id, nombre, wkt_geolocalizacion, ...)
+--    SELECT id, nombre, wkt_geolocalizacion, ...
+--    FROM public.parcelas;
+--
+--    SELECT setval('franky.parcelas_id_seq',
+--                  COALESCE((SELECT max(id) FROM franky.parcelas), 1), true);
+--
+-- 4. Repetir para cada tabla y ajustar las secuencias.
+-- 5. Verificar recuentos y claves foraneas (bloque 3).
+-- 6. Cambiar las aplicaciones al schema nuevo y conservar public como rollback.
+--
+-- Generar las listas de columnas con:
+--   SELECT column_name FROM information_schema.columns
+--   WHERE table_schema='public' AND table_name='parcelas'
+--   ORDER BY ordinal_position;

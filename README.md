@@ -1,51 +1,43 @@
-# Vegapunk — Backend de Franky
+# Vegapunk — Plataforma de identidad
 
-Backend de **Franky**, aplicación de gestión forestal orientada al cumplimiento **EUDR** (PEFC y SURE). Construido con **Spring Boot 3.3 + Java 17 + Maven** y arquitectura **hexagonal**.
+Vegapunk es la plataforma común de **identidad, autorización y servicios transversales**
+para las aplicaciones **Franky** (trazabilidad de madera) y **Robin** (presupuestos y
+obras). No contiene reglas de negocio ni entidades de ninguno de los dos dominios.
 
-El frontend (React/TypeScript) vive en un repositorio separado: **`lagalley`**.
+La arquitectura completa está en [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## Stack
 
-- **Java 17 + Spring Boot 3.3.0**
-- **Maven**
-- **PostgreSQL + Hibernate Spatial (PostGIS)** — geometrías (SRID 4326)
-- **Flyway** — migraciones versionadas
-- **Arquitectura hexagonal**: `domain/ → application/ → infrastructure/`
+- Java 21 + Spring Boot 3.3 + Maven
+- PostgreSQL + Flyway
+- Spring Data JPA
 
 ## Estructura
 
 ```
 src/main/java/com/somacyl/vegapunk/
-├── domain/
-│   ├── model/        # Entidades puras + value objects (Parcela, Camion, Transporte, …)
-│   └── port/out/     # Interfaces de repositorio y clientes (WfsClient, WmsClient)
 ├── application/
-│   └── <dominio>/    # Application services + DTOs Request/Response + mappers
+│   ├── auth/          # Login, validación y revocación de tokens
+│   └── usuario/       # Casos de uso de usuarios
+├── domain/
+│   ├── model/usuario/ # Usuario, Rol, App
+│   └── port/out/      # UsuarioRepository
 └── infrastructure/
-    ├── adapters/in/web/      # REST controllers + manejo de excepciones
-    ├── adapters/out/persistence/  # DBOs, JPA repos, Mappers, Adapters
-    └── configuration/        # WebConfig (CORS), BeanConfiguration, SpatialConfiguration
+    ├── adapters/in/web/       # /api/v1/auth y /api/v1/usuarios
+    ├── adapters/out/persistence/
+    └── configuration/
 ```
-
-## Requisitos
-
-- JDK 17
-- Maven 3.8+
-- PostgreSQL local con la base `vegapunk`
 
 ## Configuración
 
-Archivo `src/main/resources/application.properties`:
+| Variable | Uso |
+| --- | --- |
+| `VEGAPUNK_DB_URL` | JDBC de PostgreSQL (por defecto `jdbc:postgresql://localhost:5432/vegapunk`). |
+| `VEGAPUNK_DB_USER` | Usuario de BD (por defecto `postgres`; en despliegue separado `vegapunk_app`). |
+| `VEGAPUNK_DB_PASSWORD` | Password, nunca en el repositorio. |
 
-| Propiedad | Valor |
-|-----------|-------|
-| `server.port` | `8080` |
-| `spring.datasource.url` | `jdbc:postgresql://localhost:5432/vegapunk` |
-| `spring.datasource.username` | `postgres` |
-| `spring.datasource.password` | `root` |
-| `spring.jpa.hibernate.ddl-auto` | `validate` |
-| `spring.flyway.enabled` | `true` |
-| `app.sigpac.cache-path` | `C:/sigpac_cache/` |
+Perfil por defecto: PostgreSQL en `public` (compatibilidad con instalaciones existentes).
+Perfil `postgres`: schema `vegapunk`, Flyway con historial propio.
 
 ## Puesta en marcha
 
@@ -53,28 +45,38 @@ Archivo `src/main/resources/application.properties`:
 mvn spring-boot:run
 ```
 
-Al arrancar se aplican las migraciones Flyway (el esquema de BD se gestiona por versiones, no lo modifica Hibernate).
+Con schema separado:
 
-## Migraciones
+```bash
+mvn spring-boot:run -Dspring-boot.run.profiles=postgres
+```
 
-Las migraciones Flyway viven en `src/main/resources/db/migration/`. Cubren parcelas, camiones, camioneros, transportes, centros, lotes, personal, maquinaria, proveedores, y las columnas de certificaciones (EUDR/PEFC/SURE) y ubicación (municipio/provincia) de las parcelas.
+Tests:
+
+```bash
+mvn test
+```
 
 ## API
 
-Base URL: `/api/v1`
+| Método | Ruta | Uso |
+| --- | --- | --- |
+| `POST` | `/api/v1/auth/login` | `{username,password,app}` → token persistido en BD. |
+| `GET` | `/api/v1/auth/me` | Valida `Authorization: Bearer <token>`. |
+| `POST` | `/api/v1/auth/logout` | Revoca el token. |
+| `GET/POST/PUT/DELETE` | `/api/v1/usuarios` | Gestión de usuarios. |
 
-- `/parcelas` — CRUD + `search/intersects` + `import` (SIGPAC)
-- `/camiones` — CRUD (PK: matrícula)
-- `/camioneros` — CRUD (PK: DNI)
-- `/transportes` — CRUD + `recalcular-eudr/{parcelaId}`
-- `/centros` — CRUD
-- `/proveedores` — CRUD
-- `/lotes` — CRUD, filtrable por `parcelaId`
-- `/maquinaria` — crear/listar por parcela/eliminar
-- `/personal` — crear/listar por parcela/eliminar
-- `/sigpac` — geometría por RC, recintos, provincias, municipios, proxy WMS, caché GeoJSON
-- `/ubicaciones` — provincias y municipios
+`app` es `FRANKY` o `ROBIN`; un usuario pertenece a una única aplicación.
+
+## Separación de datos
+
+- Scripts en [`deploy/sql`](deploy/sql): creación de schemas, roles y permisos.
+- `docker-compose.yml` de referencia en [`deploy`](deploy) para levantar las tres
+  aplicaciones con PostgreSQL/PostGIS.
+- La migración física de tablas existentes es manual y está documentada en
+  `deploy/sql/02_move_tables_to_schemas.sql.example`.
 
 ## Documentación relacionada
 
-La documentación conceptual (PRD, diseño, etc.) está en el repositorio frontend **`lagalley`** (`CONTEXT.md`, `prd.md`, `design.md`, `cambios.md`).
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — contexto, contenedores, contratos y límites.
+- Repositorios de producto: `robin` (Robin) y `lagalley` (Franky).

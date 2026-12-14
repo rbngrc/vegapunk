@@ -1,3 +1,0 @@
-ALTER TABLE parcelas
-    ADD COLUMN municipio VARCHAR(150) NULL,
-    ADD COLUMN provincia VARCHAR(100) NULL;

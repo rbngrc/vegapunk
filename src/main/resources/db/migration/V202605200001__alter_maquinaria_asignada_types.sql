@@ -1,3 +1,0 @@
-ALTER TABLE maquinaria_asignada
-    ALTER COLUMN horas TYPE DOUBLE PRECISION,
-    ALTER COLUMN coste_hora TYPE DOUBLE PRECISION;
