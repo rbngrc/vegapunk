@@ -101,8 +101,13 @@ public class NotificacionesEventosService {
         return guardado.getId();
     }
 
-    /** Envio forzado (verificacion de destinatario, correo de prueba): ignora preferencias. */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    /**
+     * Envio forzado (verificacion de destinatario, correo de prueba): ignora preferencias.
+     * Debe participar en la transaccion del llamante (REQUIRED): si abriera una
+     * nueva, la fila del destinatario aun sin confirmar de la externa no seria
+     * visible y la FK de notif_envios fallaria en PostgreSQL.
+     */
+    @Transactional
     public EnvioDbo crearEnvioForzado(Long eventoId, Long destinatarioId) {
         EnvioDbo envio = new EnvioDbo();
         envio.setEventoId(eventoId);

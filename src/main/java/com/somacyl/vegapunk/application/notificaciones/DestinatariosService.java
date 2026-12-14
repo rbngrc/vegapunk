@@ -109,7 +109,9 @@ public class DestinatariosService {
             desmarcarPrincipal();
         }
         String tokenVerificacion = emitirTokenVerificacion(dbo);
-        DestinatarioDbo guardado = destinatarios.save(dbo);
+        // Flush antes del envio de verificacion: la FK de notif_envios apunta
+        // a esta fila y debe insertarse antes dentro de la misma transaccion.
+        DestinatarioDbo guardado = destinatarios.saveAndFlush(dbo);
         enviarCorreoVerificacion(sesion, guardado, tokenVerificacion);
         auditoria.registrar(sesion, "DESTINATARIO_CREADO", "destinatario", guardado.getEmail(),
                 null, "Destinatario de notificaciones creado");
@@ -141,7 +143,7 @@ public class DestinatariosService {
             dbo.setVerificadoEn(null);
             tokenVerificacion = emitirTokenVerificacion(dbo);
         }
-        DestinatarioDbo guardado = destinatarios.save(dbo);
+        DestinatarioDbo guardado = destinatarios.saveAndFlush(dbo);
         if (cambiaEmail) {
             enviarCorreoVerificacion(sesion, guardado, tokenVerificacion);
         }
