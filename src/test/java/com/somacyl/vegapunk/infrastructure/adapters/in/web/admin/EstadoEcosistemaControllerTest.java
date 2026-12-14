@@ -230,7 +230,7 @@ class EstadoEcosistemaControllerTest {
                 // El historial de prueba marca aplicadas 3 versiones; quedan
                 // pendientes el resto de ficheros del classpath (incluidas las
                 // migraciones de permisos/notificaciones y de credenciales).
-                .andExpect(jsonPath("$.migraciones[0].pendientes").value(3))
+                .andExpect(jsonPath("$.migraciones[0].pendientes").value(4))
                 .andExpect(jsonPath("$.migraciones[0].estado").value("CON_FALLOS"));
     }
 

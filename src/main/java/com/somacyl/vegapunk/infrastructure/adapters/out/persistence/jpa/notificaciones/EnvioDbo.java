@@ -32,8 +32,12 @@ public class EnvioDbo {
     @Column(name = "evento_id", nullable = false)
     private Long eventoId;
 
-    @Column(name = "destinatario_id", nullable = false)
+    @Column(name = "destinatario_id")
     private Long destinatarioId;
+
+    /** Copia literal del destinatario en envios de solicitudes (sin fila en notif_destinatarios). */
+    @Column(name = "destinatario_email", length = 254)
+    private String destinatarioEmail;
 
     @Column(nullable = false, length = 20)
     private String estado = "PENDIENTE";

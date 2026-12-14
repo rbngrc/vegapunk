@@ -71,14 +71,18 @@ public class EnvioNotificacionesService {
             return envios.save(envio);
         }
         var evento = eventos.findById(envio.getEventoId()).orElse(null);
-        var destinatario = destinatarios.findById(envio.getDestinatarioId()).orElse(null);
-        if (evento == null || destinatario == null) {
+        var destinatario = envio.getDestinatarioEmail() == null || envio.getDestinatarioEmail().isBlank()
+                ? destinatarios.findById(envio.getDestinatarioId()).orElse(null) : null;
+        String emailDestino = envio.getDestinatarioEmail() != null && !envio.getDestinatarioEmail().isBlank()
+                ? envio.getDestinatarioEmail()
+                : (destinatario == null ? null : destinatario.getEmail());
+        if (evento == null || emailDestino == null) {
             envio.setEstado("FALLIDO");
             envio.setUltimoError("Evento o destinatario no encontrado");
             return envios.save(envio);
         }
         try {
-            correo.enviar(destinatario.getEmail(), asuntoDe(evento), cuerpoDe(evento));
+            correo.enviar(emailDestino, asuntoDe(evento), cuerpoDe(evento));
             envio.setEstado("ENVIADO");
             envio.setIntentos(envio.getIntentos() + 1);
             envio.setEnviadoEn(LocalDateTime.now());
@@ -96,7 +100,7 @@ public class EnvioNotificacionesService {
                 envio.setProximoIntentoEn(LocalDateTime.now().plusMinutes(esperaMinutos));
             }
             log.warn("Fallo de envio de notificacion {} a {} (intento {}): {}",
-                    envio.getId(), destinatario.getEmail(), intentos, e.getMessage());
+                    envio.getId(), emailDestino, intentos, e.getMessage());
         }
         return envios.save(envio);
     }

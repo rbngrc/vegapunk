@@ -1,6 +1,8 @@
 package com.somacyl.vegapunk.infrastructure.adapters.in.web;
 
 import com.somacyl.vegapunk.application.auth.AutorizacionDenegadaException;
+import com.somacyl.vegapunk.application.notificaciones.ConflictoIdempotenciaException;
+import com.somacyl.vegapunk.application.notificaciones.LimiteExcedidoException;
 import com.somacyl.vegapunk.application.seguridad.CredencialInvalidaException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -62,6 +64,20 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .body(bodyOfResponse);
+    }
+
+    /** Misma clave de idempotencia con contenido distinto: 409. */
+    @ExceptionHandler(value = {ConflictoIdempotenciaException.class})
+    protected ResponseEntity<Object> handleConflictoIdempotencia(ConflictoIdempotenciaException ex, WebRequest request) {
+        Map<String, String> bodyOfResponse = Map.of("error", String.valueOf(ex.getMessage()));
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(bodyOfResponse);
+    }
+
+    /** Limite de solicitudes por aplicacion alcanzado: 429. */
+    @ExceptionHandler(value = {LimiteExcedidoException.class})
+    protected ResponseEntity<Object> handleLimiteExcedido(LimiteExcedidoException ex, WebRequest request) {
+        Map<String, String> bodyOfResponse = Map.of("error", String.valueOf(ex.getMessage()));
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(bodyOfResponse);
     }
 
     /**

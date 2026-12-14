@@ -276,8 +276,11 @@ public class DestinatariosService {
         List<HistorialDto> filtrados = todos.stream()
                 .map(envio -> {
                     EventoDbo evento = eventos.findById(envio.getEventoId()).orElse(null);
-                    String destEmail = destinatarios.findById(envio.getDestinatarioId())
-                            .map(DestinatarioDbo::getEmail).orElse("?");
+                    String destEmail = envio.getDestinatarioEmail() != null && !envio.getDestinatarioEmail().isBlank()
+                            ? envio.getDestinatarioEmail()
+                            : envio.getDestinatarioId() == null ? "?"
+                            : destinatarios.findById(envio.getDestinatarioId())
+                                    .map(DestinatarioDbo::getEmail).orElse("?");
                     return new HistorialDto(envio.getId(), envio.getEstado(), envio.getIntentos(),
                             envio.getUltimoError(), envio.getCreadoEn(), envio.getEnviadoEn(),
                             destEmail,

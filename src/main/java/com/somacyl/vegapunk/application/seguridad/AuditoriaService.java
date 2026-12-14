@@ -38,11 +38,24 @@ public class AuditoriaService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void registrar(Sesion sesion, String accion, String entidad, String entidadId,
                           App app, String detalle) {
+        registrarInterno(sesion == null ? null : sesion.usuarioId(),
+                sesion == null ? null : sesion.username(), accion, entidad, entidadId, app, detalle);
+    }
+
+    /** Auditoria de operaciones hechas con credencial tecnica (sin sesion de usuario). */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void registrarTecnica(String actorIdentificador, String accion, String entidad,
+                                 String entidadId, App app, String detalle) {
+        registrarInterno(null, actorIdentificador, accion, entidad, entidadId, app, detalle);
+    }
+
+    private void registrarInterno(Long actorUsuarioId, String actorUsername, String accion,
+                                  String entidad, String entidadId, App app, String detalle) {
         try {
             AuditoriaDbo dbo = new AuditoriaDbo();
             dbo.setMomento(LocalDateTime.now());
-            dbo.setActorUsuarioId(sesion == null ? null : sesion.usuarioId());
-            dbo.setActorUsername(sesion == null ? null : sesion.username());
+            dbo.setActorUsuarioId(actorUsuarioId);
+            dbo.setActorUsername(actorUsername);
             dbo.setAccion(accion);
             dbo.setEntidad(entidad);
             dbo.setEntidadId(entidadId);
