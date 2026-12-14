@@ -14,7 +14,7 @@ import lombok.Setter;
 /** Preferencia de un destinatario para una categoria de eventos. */
 @Entity
 @Table(name = "notif_preferencias", uniqueConstraints =
-        @UniqueConstraint(columnNames = {"destinatario_id", "categoria"}))
+        @UniqueConstraint(name = "uq_notif_preferencia", columnNames = {"destinatario_id", "categoria"}))
 @Getter
 @Setter
 @NoArgsConstructor

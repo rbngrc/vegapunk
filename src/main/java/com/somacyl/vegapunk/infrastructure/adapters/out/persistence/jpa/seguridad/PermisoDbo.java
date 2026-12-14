@@ -9,6 +9,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -17,7 +18,8 @@ import java.time.LocalDateTime;
 
 /** Permiso del catalogo de una aplicacion (recurso + accion). */
 @Entity
-@Table(name = "permisos_catalogo")
+@Table(name = "permisos_catalogo", uniqueConstraints =
+        @UniqueConstraint(name = "uq_permiso_app_codigo", columnNames = {"app", "codigo"}))
 @Getter
 @Setter
 @NoArgsConstructor

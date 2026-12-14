@@ -19,7 +19,7 @@ import java.time.LocalDateTime;
  */
 @Entity
 @Table(name = "notif_envios", uniqueConstraints =
-        @UniqueConstraint(columnNames = {"evento_id", "destinatario_id"}))
+        @UniqueConstraint(name = "uq_notif_envio_evento_dest", columnNames = {"evento_id", "destinatario_id"}))
 @Getter
 @Setter
 @NoArgsConstructor

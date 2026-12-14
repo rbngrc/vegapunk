@@ -9,6 +9,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -20,7 +21,8 @@ import java.time.LocalDateTime;
  * enum Rol (protegidos) y los personalizados creados desde Egghead.
  */
 @Entity
-@Table(name = "roles_definicion")
+@Table(name = "roles_definicion", uniqueConstraints =
+        @UniqueConstraint(name = "uq_rol_app_codigo", columnNames = {"app", "codigo"}))
 @Getter
 @Setter
 @NoArgsConstructor

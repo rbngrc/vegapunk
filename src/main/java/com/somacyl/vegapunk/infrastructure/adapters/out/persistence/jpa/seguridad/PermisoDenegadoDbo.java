@@ -14,7 +14,7 @@ import lombok.Setter;
 /** Denegacion explicita de un permiso a un usuario: gana sobre cualquier rol. */
 @Entity
 @Table(name = "usuario_permisos_denegados", uniqueConstraints =
-        @UniqueConstraint(columnNames = {"usuario_id", "permiso_id"}))
+        @UniqueConstraint(name = "uq_usuario_permiso_denegado", columnNames = {"usuario_id", "permiso_id"}))
 @Getter
 @Setter
 @NoArgsConstructor

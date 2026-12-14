@@ -16,7 +16,7 @@ import lombok.Setter;
 /** Permiso concedido a un rol, con su alcance de datos. */
 @Entity
 @Table(name = "rol_permisos", uniqueConstraints =
-        @UniqueConstraint(columnNames = {"rol_id", "permiso_id"}))
+        @UniqueConstraint(name = "uq_rol_permiso", columnNames = {"rol_id", "permiso_id"}))
 @Getter
 @Setter
 @NoArgsConstructor

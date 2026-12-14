@@ -20,7 +20,7 @@ import lombok.Setter;
  */
 @Entity
 @Table(name = "usuario_roles", uniqueConstraints =
-        @UniqueConstraint(columnNames = {"usuario_id", "rol_id"}))
+        @UniqueConstraint(name = "uq_usuario_rol", columnNames = {"usuario_id", "rol_id"}))
 @Getter
 @Setter
 @NoArgsConstructor

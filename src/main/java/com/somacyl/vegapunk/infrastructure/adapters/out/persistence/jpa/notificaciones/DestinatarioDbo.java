@@ -6,6 +6,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -14,7 +15,8 @@ import java.time.LocalDateTime;
 
 /** Destinatario de notificaciones por correo. Nunca hardcodeado en codigo. */
 @Entity
-@Table(name = "notif_destinatarios")
+@Table(name = "notif_destinatarios", uniqueConstraints =
+        @UniqueConstraint(name = "uq_notif_destinatario_email", columnNames = "email"))
 @Getter
 @Setter
 @NoArgsConstructor
@@ -24,7 +26,7 @@ public class DestinatarioDbo {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true, length = 254)
+    @Column(nullable = false, length = 254)
     private String email;
 
     @Column(length = 150)
